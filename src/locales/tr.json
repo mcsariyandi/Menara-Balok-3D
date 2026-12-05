@@ -97,6 +97,7 @@
   "chatMuted": "Diğer oyuncuların sohbeti susturuldu", "chatQ1": "Selam! 👋", "chatQ2": "Bol şans!", "chatQ3": "Az kalsın! 😱",
   "chatQ4": "Güzel çekiş!", "chatQ5": "Yavaş yavaş… 🤞", "chatQ6": "GG! Bir daha?",
   "mShuffle": "Karışık", "mRepeatAll": "Tümünü tekrarla", "mRepeatOne": "Bu şarkıyı tekrarla", "mRepeatOff": "Tekrar yok", "mPrev": "Önceki", "mNext": "Sonraki", "mPlay": "Çal", "mPause": "Duraklat", "songsN": "{n} şarkı", "tapToPlay": "çalmak için bir başlığa dokun",
+  "quakeSoon": "〰️ Küçük bir sarsıntı geliyor, dikkat…",
   "opp": ["Muhtar Amca", "Küçük Emre", "Ayşe Teyze", "Can", "Fatma Abla", "Hasan Dede", "Koca Mehmet", "Zeynep", "Burak", "Hatice Nine", "Barista Kerem", "Ahmet Bey",
     "Sınıf başkanı", "Elif", "Mert", "Öğretmen Selin", "Hademe Ali", "Müdür Bey", "Defne", "Kaan", "Ece", "Şef Murat", "Osman Dede", "Kafe sahibi",
     "Şimşek", "Buz Eller", "Mimar", "Kule Kraliçesi", "Son Şampiyon", "Şehir Efsanesi"],

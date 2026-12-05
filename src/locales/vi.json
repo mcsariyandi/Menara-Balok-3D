@@ -97,6 +97,7 @@
   "chatMuted": "Đã tắt chat của người chơi khác", "chatQ1": "Chào! 👋", "chatQ2": "Chúc may mắn!", "chatQ3": "Suýt nữa! 😱",
   "chatQ4": "Rút đẹp lắm!", "chatQ5": "Từ từ thôi… 🤞", "chatQ6": "GG! Chơi tiếp?",
   "mShuffle": "Trộn bài", "mRepeatAll": "Lặp tất cả", "mRepeatOne": "Lặp bài này", "mRepeatOff": "Không lặp", "mPrev": "Bài trước", "mNext": "Bài sau", "mPlay": "Phát", "mPause": "Tạm dừng", "songsN": "{n} bài", "tapToPlay": "chạm vào tên bài để phát",
+  "quakeSoon": "〰️ Sắp rung nhẹ, cẩn thận…",
   "opp": ["Bác tổ trưởng", "Bé Tí", "Cô Lan", "Minh", "Chị Hoa", "Ông Bảy", "Anh Tư", "Bé Na", "Tuấn", "Bà Sáu", "Barista Khoa", "Chú Hùng",
     "Lớp trưởng", "Linh", "Huy", "Cô giáo Mai", "Bác bảo vệ", "Thầy hiệu trưởng", "Thảo", "Kevin", "Vy", "Đầu bếp Phát", "Ông Tám", "Chủ quán",
     "Tia Chớp", "Bàn Tay Băng", "Kiến Trúc Sư", "Nữ Hoàng Tháp", "Đương Kim Vô Địch", "Huyền Thoại Phố"],

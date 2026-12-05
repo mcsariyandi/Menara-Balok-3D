@@ -264,14 +264,19 @@ function WebChoice({ onWeb }: { onWeb: (remember: boolean) => void }) {
 }
 
 function Toast({ m, warn }: { m: string; warn?: boolean }) {
+  // pembungkus selebar layar + flex: benar-benar di tengah (tanpa geser -50% yang bertabrakan dengan animasi)
   if (warn) return (
-    <div className="fixed left-1/2 -translate-x-1/2 top-[28%] z-[60] pointer-events-none max-w-[88vw] shake">
-      <div className="rounded-2xl px-5 py-3 flex items-center gap-2.5 text-white font-semibold text-[15px] text-center border border-[#ffb38a]/60 shadow-[0_10px_30px_rgba(200,60,20,0.55)] bg-gradient-to-b from-[#ff7a3d] to-[#d4381e]">
+    <div className="fixed inset-x-0 top-[28%] z-[60] pointer-events-none flex justify-center px-5">
+      <div className="shake max-w-[min(88vw,420px)] rounded-2xl px-5 py-3 flex items-center justify-center gap-2.5 text-white font-semibold text-[15px] text-center border border-[#ffb38a]/60 shadow-[0_10px_30px_rgba(200,60,20,0.55)] bg-gradient-to-b from-[#ff7a3d] to-[#d4381e]">
         <span className="text-xl">⚠️</span><span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">{m}</span>
       </div>
     </div>
   );
-  return <div className="fixed left-1/2 -translate-x-1/2 top-[max(env(safe-area-inset-top),14px)] mt-14 z-[60] glass rounded-full px-4 py-2 text-sm text-cream fade pointer-events-none max-w-[90vw] text-center">{m}</div>;
+  return (
+    <div className="fixed inset-x-0 top-[max(env(safe-area-inset-top),14px)] mt-14 z-[60] pointer-events-none flex justify-center px-5">
+      <div className="glass fade rounded-full px-4 py-2 text-sm text-cream max-w-[min(90vw,440px)] text-center">{m}</div>
+    </div>
+  );
 }
 function InvitePop({ inv, onYes, onNo }: { inv: Invite; onYes: () => void; onNo: () => void }) {
   return (

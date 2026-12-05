@@ -97,6 +97,7 @@
   "chatMuted": "Chat from other players is muted", "chatQ1": "Hi! 👋", "chatQ2": "Good luck!", "chatQ3": "So close! 😱",
   "chatQ4": "Nice pull!", "chatQ5": "Easy does it… 🤞", "chatQ6": "GG! Play again?",
   "mShuffle": "Shuffle", "mRepeatAll": "Repeat all", "mRepeatOne": "Repeat this song", "mRepeatOff": "No repeat", "mPrev": "Previous", "mNext": "Next", "mPlay": "Play", "mPause": "Pause", "songsN": "{n} songs", "tapToPlay": "tap a title to play",
+  "quakeSoon": "〰️ Small tremor coming, careful…",
   "opp": ["Uncle Bob", "Timmy", "Mrs. Parker", "Jake", "Aunt Linda", "Grandpa Joe", "Big Mike", "Sally", "Ben", "Rosie", "Barista Leo", "Mr. Harris",
     "Class President", "Emma", "Noah", "Ms. Bennett", "Coach Carter", "The Principal", "Mia", "Kevin", "Olivia", "Chef Marco", "Old Henry", "Café Owner",
     "Lightning", "Ice Hands", "The Architect", "Tower Queen", "Defending Champ", "City Legend"],

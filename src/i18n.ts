@@ -103,7 +103,7 @@ const idDict = {
   sound: "Suara: {s}", resign: "Menyerah", endGame: "Akhiri permainan", exitMenu: "Keluar ke menu", rating: "rating", ratingTier: "Rating {r} · {t}",
   levelUp: "Naik ke Level {n}! +100 🪙", achGot: "🏅 Pencapaian: {a}", nextLevel: "Level berikutnya →", backLobby: "Kembali ke lobi",
   tryAgain: "Coba lagi", playAgain: "Main lagi", mainMenu: "Menu utama",
-  quake: "Gempa kecil!", playerLeft: "{n} keluar dari permainan", player: "Pemain", topForbidden: "Balok dari lapis teratas tidak boleh diambil",
+  quake: "Gempa kecil!", quakeSoon: "〰️ Gempa kecil sebentar lagi, hati-hati…", playerLeft: "{n} keluar dari permainan", player: "Pemain", topForbidden: "Balok dari lapis teratas tidak boleh diambil",
   cantTake: "Balok ini tidak bisa diambil", finishPulled: "Selesaikan dulu balok yang sudah tertarik", settling: "Menunggu menara diam…",
   aiThink: "{n} sedang mengamati menara…", aiPull: "{n} menarik balok…", aiPlace: "{n} menaruh balok di puncak…",
   hTap: "Ketuk balok yang ingin kamu ambil", hStuck: "Balok ini seret! Kembalikan dan coba balok lain",

@@ -52,6 +52,7 @@ export class Match {
   private calmT = 0;
   private collapseT = 0;
   private quakeT = 6;
+  private quakeWarned = false;
   private sendT = 0;
   private hudT = 0;
   private toastMsg = "";
@@ -182,7 +183,9 @@ export class Match {
       }
       if (this.cfg.quake) {
         this.quakeT -= dt;
-        if (this.quakeT <= 0) { this.quakeT = 7 + Math.random() * 5; e.shake(18 + Math.random() * 10); audio.vibrate(120); this.toast(tr("quake"), true); }
+        // aba-aba dulu (pemberitahuan kecil, bukan peringatan merah), lalu meja bergetar
+        if (!this.quakeWarned && this.quakeT <= 1.6) { this.quakeWarned = true; this.toast(tr("quakeSoon")); audio.vibrate(30); }
+        if (this.quakeT <= 0) { this.quakeT = 9 + Math.random() * 5; this.quakeWarned = false; e.shake(18 + Math.random() * 10); audio.vibrate(120); }
       }
       const fell = e.fallen();
       if (fell.length) {

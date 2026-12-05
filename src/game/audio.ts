@@ -1,15 +1,27 @@
-/* Suara prosedural (tanpa file): ketukan kayu, gesekan balok, robohnya menara, dan nada UI. */
+/* Suara prosedural (tanpa file): ketukan kayu, gesekan balok, robohnya menara, nada UI, dan musik latar. */
+import { Music } from "./music";
 let ctx: AudioContext | null = null;
+let musicGain: GainNode | null = null;
+export const music = new Music();
+if (typeof window !== "undefined") (window as any).__music = music;
 let master: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let rub: { src: AudioBufferSourceNode; gain: GainNode; filt: BiquadFilterNode } | null = null;
 export const audioSettings = { sfx: 0.9, music: 0.35, vibrate: true };
+/** volume musik 0..1 (0 = mati) */
+export function setMusicVolume(v: number) {
+  audioSettings.music = v;
+  if (musicGain && ctx) musicGain.gain.setTargetAtTime(v * 1.4, ctx.currentTime, 0.1);
+  music.setVolume(v);
+}
 
 function ac() {
   if (!ctx) {
     try {
       ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
       master = ctx.createGain(); master.gain.value = 1; master.connect(ctx.destination);
+      musicGain = ctx.createGain(); musicGain.gain.value = audioSettings.music * 1.4; musicGain.connect(ctx.destination);
+      music.attach(ctx, musicGain);
       noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     } catch { return null; }
@@ -45,19 +57,20 @@ export function knock(v: number, pan = 0) {
   n.connect(nf); nf.connect(ng); ng.connect(p); n.start(now, Math.random() * 1.2, 0.05);
 }
 
-/** gesekan kayu saat balok didorong: speed cm/dtk, strain 0..1 */
-export function rubbing(speed: number, strain: number) {
+/** gesekan kayu saat balok benar-benar bergeser (speed cm/dtk). Balok yang macet tidak bersuara. */
+export function rubbing(speed: number, _strain: number) {
   const c = ac(); if (!c || !master) return;
   if (!rub) {
     const src = c.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-    const filt = c.createBiquadFilter(); filt.type = "bandpass"; filt.Q.value = 0.9;
+    const filt = c.createBiquadFilter(); filt.type = "bandpass"; filt.Q.value = 1.6;
+    const hp = c.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 900;
     const gain = c.createGain(); gain.gain.value = 0;
-    src.connect(filt); filt.connect(gain); gain.connect(master); src.start();
+    src.connect(hp); hp.connect(filt); filt.connect(gain); gain.connect(master); src.start();
     rub = { src, gain, filt };
   }
-  const target = Math.min(0.32, speed / 40 * 0.25 + strain * 0.08) * audioSettings.sfx;
-  rub.gain.gain.setTargetAtTime(target, c.currentTime, 0.04);
-  rub.filt.frequency.setTargetAtTime(700 + speed * 30 + strain * 600, c.currentTime, 0.05);
+  const moving = speed > 0.6 ? Math.min(1, (speed - 0.6) / 12) : 0;
+  rub.gain.gain.setTargetAtTime(moving * 0.11 * audioSettings.sfx, c.currentTime, 0.05);
+  rub.filt.frequency.setTargetAtTime(1700 + speed * 45, c.currentTime, 0.06);
 }
 export function stopRub() { if (rub && ctx) rub.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05); }
 

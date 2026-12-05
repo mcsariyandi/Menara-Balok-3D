@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        // <input type="file"> untuk foto profil
+        // <input type="file"> untuk foto profil & lagu sendiri
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -73,8 +73,13 @@ public class MainActivity extends Activity {
                 fileCb = cb;
                 Intent i = new Intent(Intent.ACTION_GET_CONTENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("image/*");
-                try { startActivityForResult(Intent.createChooser(i, "Pilih foto"), PICK); }
+                // foto profil (image/*) atau lagu sendiri (audio/*)
+                String[] acc = p.getAcceptTypes();
+                String type = acc != null && acc.length > 0 && acc[0] != null && acc[0].contains("/") ? acc[0].split(",")[0] : "*/*";
+                i.setType(type);
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                boolean audio = type.startsWith("audio");
+                try { startActivityForResult(Intent.createChooser(i, audio ? "Pilih lagu" : "Pilih foto"), PICK); }
                 catch (Exception e) { fileCb = null; return false; }
                 return true;
             }
@@ -127,7 +132,13 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int req, int res, Intent data) {
         if (req == PICK && fileCb != null) {
             Uri[] out = null;
-            if (res == RESULT_OK && data != null && data.getData() != null) out = new Uri[]{ data.getData() };
+            if (res == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int n = data.getClipData().getItemCount();
+                    out = new Uri[n];
+                    for (int k = 0; k < n; k++) out[k] = data.getClipData().getItemAt(k).getUri();
+                } else if (data.getData() != null) out = new Uri[]{ data.getData() };
+            }
             fileCb.onReceiveValue(out);
             fileCb = null;
             return;
@@ -135,8 +146,15 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
     }
 
-    @Override protected void onPause() { super.onPause(); if (web != null) web.onPause(); }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); hideBars(); }
+    @Override protected void onPause() {
+        super.onPause();
+        if (web != null) { web.evaluateJavascript("window.__onAppPause&&window.__onAppPause()", null); web.onPause(); }
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) { web.onResume(); web.evaluateJavascript("window.__onAppResume&&window.__onAppResume()", null); }
+        hideBars();
+    }
     @Override protected void onDestroy() { if (web != null) web.destroy(); super.onDestroy(); }
 
     private class Bridge {

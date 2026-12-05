@@ -4,7 +4,7 @@ import type { Quality } from "./render";
 export const APP = "menarabalok";
 const KEY = APP + ".profile";
 
-export type Settings = { quality: Quality; sfx: number; vibrate: boolean; camAssist: boolean; hints: boolean };
+export type Settings = { quality: Quality; sfx: number; music: number; musicSrc: "chill" | "lounge" | "acoustic" | "mine"; vibrate: boolean; camAssist: boolean; hints: boolean };
 export type Profile = {
   name: string; since: number; xp: number; coins: number;
   rating: number; ranked: { w: number; l: number }; bestRating: number;
@@ -31,7 +31,7 @@ function fresh(): Profile {
     stats: { games: 0, wins: 0, losses: 0, pulled: 0, placed: 0, bestSolo: 0, aiWins: 0, pvpWins: 0, pvpGames: 0, collapses: 0, maxHeight: 18 },
     stars: {}, owned: { blocks: ["oak"], tables: ["walnut"] }, equip: { blocks: "oak", table: "walnut" }, ach: {},
     daily: { last: "", streak: 0, best: {} }, av: "", bio: "", cc: "",
-    settings: { quality: defQuality(), sfx: 0.9, vibrate: true, camAssist: true, hints: true },
+    settings: { quality: defQuality(), sfx: 0.9, music: 0.35, musicSrc: "chill", vibrate: true, camAssist: true, hints: true },
   };
 }
 

@@ -1,0 +1,8 @@
+Menara Balok 3D — permainan menara balok kayu 3D.
+
+- Lawan komputer: 30 level di 5 tempat
+- Online: main cepat (rating), room kode, ajak teman
+- Main bareng 1 HP (2–4 orang), Latihan, Tantangan Harian
+- Profil, teman, toko set balok & meja, pencapaian
+
+Pasang `MenaraBalok3D.apk`. Update berikutnya cukup dipasang di atasnya.

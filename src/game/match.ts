@@ -1,0 +1,522 @@
+/* Pengendali pertandingan: giliran, aturan, AI, input sentuh/mouse, kamera, suara, dan sinkron online.
+   Online: perangkat pemain yang sedang giliran menjalankan fisika (otoritas) dan menyiarkan pose balok;
+   di akhir giliran keadaan menara lengkap dikirim, lalu otoritas pindah ke lawan. */
+import { Engine, initPhysics, DT, type Block, type V3 } from "./engine";
+import { View, type Quality } from "./render";
+import { blockSetById } from "./skins";
+import * as audio from "./audio";
+
+export type PlayerKind = "human" | "ai" | "remote";
+export type Player = { name: string; kind: PlayerKind; av: string; skill?: number; u?: string; rating?: number };
+export type MatchMode = "career" | "local" | "practice" | "daily" | "online";
+export type MatchConfig = {
+  mode: MatchMode; players: Player[]; seed: number; layers: number;
+  timer?: number; slippery?: boolean; rough?: boolean; tilt?: number; quake?: boolean;
+  blocks: string; table: string; quality: Quality; camAssist: boolean; hints: boolean;
+  first?: number; me?: number;
+  send?: (t: string, d?: unknown, reliable?: boolean) => void;
+};
+export type Phase = "loading" | "intro" | "turn" | "settle" | "collapse" | "over";
+export type Reason = "fall" | "time" | "resign" | "left";
+export type Hud = {
+  phase: Phase; turn: number; moves: number; timeLeft: number; strain: number; hint: string;
+  held: string | null; layers: number; loser: number; reason: Reason | null;
+  myTurn: boolean; slowTurns: number[]; turnTimes: number[]; maxLayers: number; pulled: number[];
+};
+
+type Waiter = { t: number; res: () => void };
+
+export class Match {
+  engine!: Engine;
+  view!: View;
+  phase: Phase = "loading";
+  turn = 0;
+  moves = 0;
+  timeLeft = 0;
+  turnTime = 0;
+  loser = -1;
+  reason: Reason | null = null;
+  simTime = 0;
+  private acc = 0;
+  private raf = 0;
+  private last = 0;
+  private waiters: Waiter[] = [];
+  private token = 0;
+  private placed = false;
+  private settleT = 0;
+  private calmT = 0;
+  private collapseT = 0;
+  private quakeT = 6;
+  private sendT = 0;
+  private hudT = 0;
+  private toastMsg = "";
+  private toastT = 0;
+  private aiState = "";
+  private slotsShown = false;
+  turnTimes: number[] = [];
+  slowTurns: number[] = [];
+  pulled: number[] = [];
+  maxLayers = 18;
+  destroyed = false;
+  onToast: ((m: string) => void) | null = null;
+  onOver: ((h: Hud) => void) | null = null;
+  onEmote: ((from: number, e: string) => void) | null = null;
+
+  constructor(public canvas: HTMLCanvasElement, public cfg: MatchConfig, public onHud: (h: Hud) => void) {
+    this.turn = cfg.first ?? 0;
+    this.pulled = cfg.players.map(() => 0);
+    this.slowTurns = cfg.players.map(() => 0);
+  }
+
+  get cur() { return this.cfg.players[this.turn]; }
+  get online() { return this.cfg.mode === "online"; }
+  /** perangkat ini yang menjalankan fisika sekarang? */
+  get authority() { return !this.online || this.turn === this.cfg.me || this.phase === "loading" || this.phase === "intro"; }
+  get myTurn() { return this.cur?.kind === "human" && (!this.online || this.turn === this.cfg.me); }
+
+  async start() {
+    await initPhysics();
+    const c = this.cfg;
+    this.engine = new Engine({ seed: c.seed, layers: c.layers, friction: c.slippery ? 0.36 : 0.5, tilt: c.tilt, rough: c.rough ? 0.2 : 0 });
+    this.engine.settle();
+    this.maxLayers = c.layers;
+    this.view = new View(this.canvas, c.quality);
+    this.view.resize();
+    const set = blockSetById(c.blocks);
+    await this.view.setSkins(c.blocks, c.table);
+    if (this.destroyed) { this.view.dispose(); return; }
+    this.view.bind(this.engine, set.paint);
+    const top = this.engine.towerTopY();
+    this.view.cam = { yaw: 0.2, pitch: 0.55, dist: 95, ty: top * 0.45, cx: 0, cz: 0 };
+    this.view.goal = { yaw: 0.75, pitch: 0.3, dist: 64, ty: top * 0.5 + 1 };
+    this.attachInput();
+    (window as any).__match = this;
+    window.addEventListener("resize", this.onResize);
+    this.phase = "intro";
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.loop);
+    await this.wait(1.3);
+    if (this.destroyed) return;
+    this.beginTurn(this.turn);
+  }
+
+  private onResize = () => this.view?.resize();
+
+  private wait(s: number) { return new Promise<void>((res) => this.waiters.push({ t: this.simTime + s, res })); }
+
+  /* ---------------- loop ---------------- */
+  private loop = (now: number) => {
+    if (this.destroyed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.simTime += dt;
+    for (const w of this.waiters.filter((w) => w.t <= this.simTime)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.res(); }
+
+    const e = this.engine;
+    const stepping = this.authority && this.phase !== "over" || (this.phase === "over" && !this.online);
+    if (stepping && this.phase !== "loading") {
+      this.acc += dt;
+      let n = 0;
+      while (this.acc >= DT && n < 5) { e.step(); this.acc -= DT; n++; }
+      if (n === 5) this.acc = 0;
+    }
+
+    // suara benturan
+    if (e.impacts.length) {
+      for (const im of e.impacts.splice(0)) {
+        const s = this.view.toScreen(im);
+        audio.knock(im.v, (s.x / (this.canvas.clientWidth || 1)) * 2 - 1);
+      }
+    }
+    if (e.held && e.held.phase === "pull" && this.authority) audio.rubbing(e.held.rubbing, e.held.strain); else audio.stopRub();
+
+    if (this.authority) this.rules(dt);
+    else if (this.phase === "turn" || this.phase === "settle") { this.timeLeft = Math.max(0, this.timeLeft - dt); this.turnTime += dt; }
+    else if (this.phase === "collapse") { this.collapseT += dt; if (this.collapseT > 2.6) this.finish(); }
+
+    // siaran pose ke lawan
+    if (this.online && this.authority && (this.phase === "turn" || this.phase === "settle" || this.phase === "collapse")) {
+      this.sendT -= dt;
+      if (this.sendT <= 0) {
+        this.sendT = 0.08;
+        const h = e.held;
+        this.cfg.send?.("st", { k: this.moves, b: e.moving(), h: h ? h.id : -1, p: h ? h.phase : "" }, false);
+      }
+    }
+
+    this.view.frame(dt, e, this.online && !this.authority);
+    this.hudT -= dt;
+    if (this.hudT <= 0) { this.hudT = 0.1; this.emit(); }
+    if (this.toastT > 0) this.toastT -= dt;
+  };
+
+  private rules(dt: number) {
+    const e = this.engine;
+    if (this.phase === "turn" || this.phase === "settle") {
+      this.turnTime += dt;
+      if (this.cfg.timer && this.phase === "turn") {
+        this.timeLeft -= dt;
+        if (this.timeLeft <= 0) { this.collapse(this.turn, "time"); return; }
+      }
+      if (this.cfg.quake) {
+        this.quakeT -= dt;
+        if (this.quakeT <= 0) { this.quakeT = 7 + Math.random() * 5; e.shake(18 + Math.random() * 10); audio.vibrate(120); this.toast("Gempa kecil!"); }
+      }
+      const fell = e.fallen();
+      if (fell.length) { this.collapse(this.turn, "fall"); return; }
+    }
+    if (this.phase === "turn") {
+      const h = e.held;
+      if (h && h.phase === "hover" && !this.slotsShown) {
+        this.slotsShown = true;
+        this.pulled[this.turn]++;
+        this.view.focusY(e.towerTopY() - 3);
+        if (this.myTurn) { this.view.showSlots(e.slots()); audio.vibrate(15); }
+      }
+      if (!h && this.placed) { this.phase = "settle"; this.settleT = 0; this.calmT = 0; audio.sfx.place(); }
+    } else if (this.phase === "settle") {
+      this.settleT += dt;
+      const v = e.maxSpeed();
+      this.calmT = v < 0.8 ? this.calmT + dt : 0;
+      if ((this.settleT > 1.1 && this.calmT > 0.35) || this.settleT > 4) this.endTurn();
+    } else if (this.phase === "collapse") {
+      this.collapseT += dt;
+      if (this.collapseT > 2.6) this.finish();
+    }
+  }
+
+  /* ---------------- giliran ---------------- */
+  private beginTurn(i: number) {
+    this.turn = i;
+    this.token++;
+    this.phase = "turn";
+    this.placed = false;
+    this.slotsShown = false;
+    this.timeLeft = this.cfg.timer || 0;
+    this.turnTime = 0;
+    this.aiState = "";
+    this.view.select(-1);
+    this.view.hideSlots();
+    this.view.focusY(Math.min(this.engine.towerTopY() * 0.5 + 1, 26));
+    if (this.cfg.players.length > 1) audio.sfx.turn();
+    const p = this.cur;
+    if (p.kind === "ai" && this.authority) this.runAI(p, this.token);
+    this.emit();
+  }
+
+  private endTurn() {
+    const e = this.engine;
+    e.markRest();
+    this.moves++;
+    this.turnTimes.push(this.turnTime);
+    if (this.turnTime > 20 && this.cur.kind === "human") this.slowTurns[this.turn]++;
+    this.maxLayers = Math.max(this.maxLayers, e.topLayer() + 1);
+    const next = this.cfg.players.length > 1 ? (this.turn + 1) % this.cfg.players.length : this.turn;
+    if (this.online) this.cfg.send?.("turn", { k: this.moves, s: e.snapshot(), nx: next, ml: this.maxLayers });
+    this.beginTurn(next);
+  }
+
+  /** pemain `who` kalah (menara roboh / waktu habis / menyerah / keluar) */
+  collapse(who: number, reason: Reason) {
+    if (this.phase === "collapse" || this.phase === "over") return;
+    this.token++;
+    this.loser = who; this.reason = reason;
+    this.phase = "collapse"; this.collapseT = 0;
+    this.view.hideSlots(); this.view.select(-1);
+    audio.stopRub();
+    if (reason === "fall") { audio.vibrate(260); }
+    if (this.online && (this.authority || reason === "resign" || reason === "time") && reason !== "left") this.cfg.send?.("lose", { k: this.moves, w: who, r: reason });
+    if (reason !== "fall") this.collapseT = 1.4;
+    this.emit();
+  }
+  private finish() {
+    if (this.phase === "over") return;
+    this.phase = "over";
+    this.view.goal = { ...this.view.goal, dist: 78, pitch: 0.42 };
+    this.emit();
+    this.onOver?.(this.hud());
+  }
+
+  resign() {
+    const me = this.online ? this.cfg.me! : this.turn;
+    this.collapse(me, "resign");
+  }
+  peerLeft() { if (this.phase !== "over" && this.phase !== "collapse") this.collapse(this.cfg.me === 0 ? 1 : 0, "left"); }
+
+  /* ---------------- pesan online ---------------- */
+  onNet(t: string, d: any) {
+    if (!this.engine || !this.online) return;
+    if (t === "st" && !this.authority && d && Array.isArray(d.b)) {
+      for (const a of d.b) if (Array.isArray(a) && a.length === 8) this.view.setRemote(a[0], { x: a[1], y: a[2], z: a[3] }, { x: a[4], y: a[5], z: a[6], w: a[7] });
+      const h = Number(d.h);
+      if (h !== this.view.selected) this.view.select(h >= 0 ? h : -1);
+      this.aiState = d.p === "pull" || d.p === "auto" ? "pull" : d.p === "hover" || d.p === "drop" || d.p === "lift" ? "place" : "";
+    } else if (t === "turn" && d && Array.isArray(d.s)) {
+      if (this.phase === "over" || this.phase === "collapse") return;
+      this.engine.load(d.s);
+      this.view.remote.clear();
+      this.view.syncFromEngine(this.engine);
+      this.moves = Number(d.k) || this.moves + 1;
+      this.maxLayers = Math.max(this.maxLayers, Number(d.ml) || 0);
+      this.turnTimes.push(this.turnTime);
+      this.beginTurn(Number(d.nx) || 0);
+    } else if (t === "lose" && d) {
+      const w = Number(d.w);
+      if (this.phase !== "collapse" && this.phase !== "over") {
+        this.loser = w; this.reason = (["fall", "time", "resign", "left"].includes(d.r) ? d.r : "fall") as Reason;
+        this.phase = "collapse"; this.collapseT = d.r === "fall" ? 0 : 1.4;
+        this.view.hideSlots(); this.view.select(-1);
+        if (d.r === "fall") audio.vibrate(200);
+        this.emit();
+      }
+    } else if (t === "emo" && d && typeof d.e === "string") {
+      this.onEmote?.(this.cfg.me === 0 ? 1 : 0, d.e.slice(0, 8));
+    }
+  }
+  /* ---------------- AI ---------------- */
+  private structRisk(b: Block) {
+    const e = this.engine;
+    const same = e.blocks.filter((x) => x.state === "tower" && x.layer === b.layer && x !== b);
+    const slots = same.map((x) => x.slot);
+    if (same.length === 2) return b.slot === 1 ? 0.04 : 0.12;           // lapis penuh
+    if (same.length === 1) {
+      if (slots[0] === 1) return 0.32;                                   // tersisa balok tengah saja
+      return 1;                                                          // tersisa satu sisi → roboh
+    }
+    return 1;
+  }
+  private async runAI(p: Player, tok: number) {
+    const e = this.engine, s = p.skill ?? 0.5;
+    const alive = () => this.token === tok && this.phase === "turn" && !this.destroyed;
+    this.aiState = "think";
+    await this.wait(0.7 + Math.random() * 0.9 + (1 - s) * 0.4);
+    if (!alive()) return;
+    const temp = 0.45 * (1 - s) + 0.02;
+    const cands = e.blocks.filter((b) => e.canTake(b))
+      .map((b) => ({ b, k: this.structRisk(b) - temp * Math.log(-Math.log(Math.random() + 1e-9)) }))
+      .sort((a, b) => a.k - b.k).map((x) => x.b);
+    const tries = Math.min(cands.length, s > 0.25 ? 2 + Math.round(s * 3) : 1);
+    for (let k = 0; k < cands.length && alive(); k++) {
+      const last = k >= tries - 1;
+      const b = cands[k];
+      if (!e.grab(b.id, 5 + (1 - s) * 8, last ? 4.2 : 3.6)) continue;
+      e.held!.jitter = (1 - s) * 0.06;
+      this.view.select(b.id);
+      this.aiState = "pull";
+      if (this.cfg.camAssist && !this.online) this.view.faceAxis(e.held!.axis, b.body.translation().y);
+      await this.wait(0.45);
+      if (!alive()) return;
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      if (!last && s > 0.25) {
+        // meraba: dorong sedikit, rasakan apakah menara ikut bergerak
+        const p0 = e.positions(); p0.delete(b.id);
+        e.setPull(dir * 0.8);
+        await this.wait(0.9);
+        if (!alive() || !e.held) return;
+        const disp = e.maxDisp(p0), strain = e.held.strain;
+        if (disp > 0.16 - 0.11 * s || strain > 0.75 - 0.25 * s || Math.abs(e.held.offset) < 0.3) {
+          e.setPull(0); await this.wait(0.5); if (!alive()) return;
+          e.letGo(); this.view.select(-1); await this.wait(0.35);
+          continue;
+        }
+      }
+      e.setPull(dir * 20);
+      let prev = 0, stuck = 0;
+      while (alive() && e.held && e.held.phase !== "hover") {
+        await this.wait(0.1);
+        const h = e.held; if (!h) break;
+        if (h.phase === "pull") {
+          const off = Math.abs(h.offset);
+          stuck = off - prev < 0.02 ? stuck + 0.1 : 0; prev = off;
+          if (stuck > 2.2 && !last) { e.setPull(0); await this.wait(0.5); if (!alive()) return; e.letGo(); this.view.select(-1); break; }
+          if (stuck > 2.2 && last) { h.force = Math.min(6, h.force + 0.4); stuck = 1; }
+        }
+      }
+      if (e.held && e.held.phase === "hover") break;
+    }
+    if (!alive() || !e.held || e.held.phase !== "hover") return;
+    this.aiState = "place";
+    await this.wait(0.55 + Math.random() * 0.5);
+    if (!alive() || !e.held) return;
+    const slots = e.slots();
+    const pick = slots.find((x) => x.slot === 1) && Math.random() < 0.6 ? slots.find((x) => x.slot === 1)! : slots[Math.floor(Math.random() * slots.length)];
+    e.place(pick, (1 - s) * 0.32, (1 - s) * 0.08);
+    this.placed = true;
+  }
+
+  /* ---------------- input ---------------- */
+  private pointers = new Map<number, { x: number; y: number; sx: number; sy: number; t: number }>();
+  private drag: { mode: "pull" | "orbit" | "pinch" | "tilt"; startOff: number; ax: { x: number; y: number }; d0: number; my0: number; moved: number } | null = null;
+
+  private attachInput() {
+    const c = this.canvas;
+    c.addEventListener("pointerdown", this.pDown);
+    c.addEventListener("pointermove", this.pMove);
+    c.addEventListener("pointerup", this.pUp);
+    c.addEventListener("pointercancel", this.pUp);
+    c.addEventListener("wheel", this.pWheel, { passive: false });
+    c.addEventListener("contextmenu", this.noCtx);
+  }
+  private detachInput() {
+    const c = this.canvas;
+    c.removeEventListener("pointerdown", this.pDown);
+    c.removeEventListener("pointermove", this.pMove);
+    c.removeEventListener("pointerup", this.pUp);
+    c.removeEventListener("pointercancel", this.pUp);
+    c.removeEventListener("wheel", this.pWheel);
+    c.removeEventListener("contextmenu", this.noCtx);
+  }
+  private noCtx = (ev: Event) => ev.preventDefault();
+  private pWheel = (ev: WheelEvent) => { ev.preventDefault(); this.view?.zoom(Math.exp(ev.deltaY * 0.0012)); };
+
+  private heldScreen() {
+    const e = this.engine, h = e.held; if (!h) return null;
+    const b = e.blocks[h.id], t = b.body.translation();
+    const c = this.view.toScreen(t);
+    const ax = this.view.axisScreen(t, h.axis);
+    return { c, ax };
+  }
+  private pDown = (ev: PointerEvent) => {
+    audio.unlockAudio();
+    try { this.canvas.setPointerCapture(ev.pointerId); } catch { /* abaikan */ }
+    const r = this.canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    this.pointers.set(ev.pointerId, { x, y, sx: x, sy: y, t: performance.now() });
+    if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.drag = { mode: "pinch", startOff: 0, ax: { x: 0, y: 0 }, d0: Math.hypot(a.x - b.x, a.y - b.y), my0: (a.y + b.y) / 2, moved: 99 };
+      return;
+    }
+    if (ev.button === 2) { this.drag = { mode: "tilt", startOff: 0, ax: { x: 0, y: 0 }, d0: 0, my0: y, moved: 0 }; return; }
+    const e = this.engine, h = e?.held;
+    if (h && h.phase === "pull" && this.myTurn && this.phase === "turn") {
+      const hs = this.heldScreen()!;
+      const L = Math.hypot(hs.ax.x, hs.ax.y);
+      // jarak jari ke ruas balok di layar
+      const ux = hs.ax.x / (L || 1), uy = hs.ax.y / (L || 1);
+      const px = x - hs.c.x, py = y - hs.c.y;
+      const along = px * ux + py * uy, across = Math.abs(-px * uy + py * ux);
+      if (across < 46 && Math.abs(along) < L * 5.5 + 40) {
+        this.drag = { mode: "pull", startOff: h.target, ax: L < 6 ? { x: 0, y: -12 } : hs.ax, d0: 0, my0: 0, moved: 0 };
+        return;
+      }
+    }
+    this.drag = { mode: "orbit", startOff: 0, ax: { x: 0, y: 0 }, d0: 0, my0: 0, moved: 0 };
+  };
+  private pMove = (ev: PointerEvent) => {
+    const p = this.pointers.get(ev.pointerId); if (!p || !this.drag || !this.view) return;
+    const r = this.canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    const dx = x - p.x, dy = y - p.y;
+    p.x = x; p.y = y;
+    const d = this.drag;
+    d.moved += Math.abs(dx) + Math.abs(dy);
+    if (d.mode === "pinch" && this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y), my = (a.y + b.y) / 2;
+      if (d.d0 > 0) this.view.zoom(d.d0 / dist);
+      this.view.tilt(my - d.my0);
+      d.d0 = dist; d.my0 = my;
+    } else if (d.mode === "tilt") {
+      this.view.tilt(dy);
+    } else if (d.mode === "orbit") {
+      if (d.moved > 6) this.view.orbit(dx, dy);
+    } else if (d.mode === "pull") {
+      const h = this.engine.held;
+      if (!h || h.phase !== "pull") { this.drag = { ...d, mode: "orbit" }; return; }
+      const tx = x - p.sx, ty = y - p.sy;
+      const L2 = d.ax.x * d.ax.x + d.ax.y * d.ax.y || 1;
+      this.engine.setPull(d.startOff + (tx * d.ax.x + ty * d.ax.y) / L2);
+    }
+  };
+  private pUp = (ev: PointerEvent) => {
+    const p = this.pointers.get(ev.pointerId);
+    this.pointers.delete(ev.pointerId);
+    const d = this.drag;
+    if (this.pointers.size === 0) this.drag = null;
+    else if (d?.mode === "pinch") this.drag = { mode: "orbit", startOff: 0, ax: { x: 0, y: 0 }, d0: 0, my0: 0, moved: 99 };
+    if (!p || !d || d.moved > 10 || performance.now() - p.t > 500 || d.mode === "pinch") return;
+    this.tap(p.x, p.y);
+  };
+
+  private tap(x: number, y: number) {
+    if (!this.myTurn || this.phase !== "turn") return;
+    const e = this.engine;
+    if (e.held && e.held.phase === "hover") {
+      const i = this.view.pickSlot(x, y);
+      if (i >= 0) {
+        const s = this.view.ghostSlots[i];
+        e.place(s);
+        this.placed = true;
+        this.view.hideSlots();
+        audio.sfx.click();
+      }
+      return;
+    }
+    if (e.held && e.held.phase !== "pull") return;
+    const id = this.view.pickBlock(x, y, (i) => e.blocks[i].state === "tower" || i === e.held?.id);
+    if (id < 0) return;
+    if (e.held?.id === id) return;
+    const b = e.blocks[id];
+    if (!e.canTake(b)) {
+      this.view.select(id, true);
+      audio.sfx.error();
+      this.toast(b.layer > e.maxTakeLayer() ? "Balok dari lapis teratas tidak boleh diambil" : "Balok ini tidak bisa diambil");
+      window.setTimeout(() => { if (this.view.selected === id && this.view.selBad) this.view.select(e.held ? e.held.id : -1); }, 700);
+      return;
+    }
+    if (e.held && Math.abs(e.held.offset) > 1.5) {
+      this.toast("Selesaikan dulu balok yang sudah tertarik");
+      return;
+    }
+    e.grab(id, 14, 3.6);
+    this.view.select(id);
+    audio.sfx.select();
+    audio.vibrate(8);
+    if (this.cfg.camAssist) this.view.faceAxis(e.held!.axis, b.body.translation().y);
+  }
+
+  toast(m: string) { this.toastMsg = m; this.toastT = 2.2; this.onToast?.(m); }
+
+  /* ---------------- HUD ---------------- */
+  hud(): Hud {
+    const e = this.engine, h = e?.held;
+    return {
+      phase: this.phase, turn: this.turn, moves: this.moves, timeLeft: Math.max(0, this.timeLeft), strain: h && h.phase === "pull" ? h.strain : 0,
+      hint: this.hint(), held: h ? h.phase : null, layers: e ? e.topLayer() + 1 : 0, loser: this.loser, reason: this.reason,
+      myTurn: this.myTurn, slowTurns: this.slowTurns, turnTimes: this.turnTimes, maxLayers: this.maxLayers, pulled: this.pulled,
+    };
+  }
+  private hint() {
+    const p = this.cur; if (!p) return "";
+    if (this.phase === "intro" || this.phase === "loading") return "Menyusun menara…";
+    if (this.phase === "settle") return "Menunggu menara diam…";
+    if (this.phase === "collapse" || this.phase === "over") return "";
+    if (!this.myTurn) {
+      const st = this.aiState;
+      return st === "think" ? `${p.name} sedang mengamati menara…` : st === "pull" ? `${p.name} menarik balok…` : st === "place" ? `${p.name} menaruh balok di puncak…` : `Giliran ${p.name}`;
+    }
+    if (!this.cfg.hints) return "";
+    const h = this.engine.held;
+    if (!h) return "Ketuk balok yang ingin kamu ambil";
+    if (h.phase === "pull") return h.strain > 0.7 ? "Balok ini seret! Kembalikan dan coba balok lain" : "Geser jarimu searah balok untuk mendorong atau menarik";
+    if (h.phase === "auto" || h.phase === "lift") return "Balok terangkat…";
+    if (h.phase === "hover") return "Ketuk tempat bercahaya di puncak menara";
+    return "";
+  }
+  private emit() { if (this.engine) this.onHud(this.hud()); }
+
+  /** kembalikan balok yang sedang dipegang (tombol "Lepas") */
+  release() { if (this.myTurn && this.engine.held?.phase === "pull") { this.engine.setPull(0); window.setTimeout(() => { if (this.engine.held?.phase === "pull") { this.engine.letGo(); this.view.select(-1); } }, 350); } }
+  resetCamera() { this.view.resetCam(this.engine.towerTopY()); }
+
+  destroy() {
+    this.destroyed = true;
+    cancelAnimationFrame(this.raf);
+    audio.stopRub();
+    window.removeEventListener("resize", this.onResize);
+    if (this.view) { this.detachInput(); this.view.dispose(); }
+    try { this.engine?.free(); } catch { /* abaikan */ }
+  }
+}

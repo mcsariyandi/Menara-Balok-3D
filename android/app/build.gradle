@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.muku.menarabalok'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.muku.menarabalok'
+        minSdk 26
+        targetSdk 35
+        // diisi otomatis oleh GitHub Action (nomor run) supaya APK baru bisa menimpa yang lama
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as int)
+        versionName(System.getenv('VERSION_NAME') ?: '1.0')
+    }
+
+    signingConfigs {
+        // kunci tetap di repo: semua APK bertanda tangan sama, jadi update cukup install di atasnya
+        app {
+            storeFile file('menarabalok.keystore')
+            storePassword 'menarabalok'
+            keyAlias 'menarabalok'
+            keyPassword 'menarabalok'
+        }
+    }
+
+    buildTypes {
+        release { minifyEnabled false; signingConfig signingConfigs.app }
+        debug { signingConfig signingConfigs.app }
+    }
+
+    // tekstur JPG sudah terkompresi
+    androidResources { noCompress += ['jpg'] }
+
+    lint { checkReleaseBuilds false; abortOnError false }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

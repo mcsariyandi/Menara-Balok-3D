@@ -1,8 +1,11 @@
-/* Tampilan 3D: kayu PBR (diffuse/normal/roughness asli), bayangan lembut, pantulan lingkungan,
+/* Tampilan 3D: kayu PBR (diffuse/normal/roughness asli), lampu gantung tetap dengan bayangan lembut,
    meja bundar, kamera orbit yang nyaman untuk layar portrait. */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import strips from "./strips.json";
 import { BL, BW, BH, rng, type Engine, type V3, type Q4 } from "./engine";
 import { blockSetById, tableById, tintedWood, proceduralTable, canvasTex, loadImage, texUrl } from "./skins";
@@ -39,7 +42,9 @@ function blockGeometry(h: number, seed: number, paint?: THREE.Color) {
     const vSpan = (f === 2 || f === 3 ? BW : h) / S, uSpan = BL / S;
     faces.push({ u: pickU(r, uSpan, st), v: pickV(r, vSpan, st), flip: r() < 0.5 });
   }
-  const pc = paint || new THREE.Color(1, 1, 1);
+  // tiap balok kayu asli sedikit beda warna & terang
+  const tone = 0.9 + r() * 0.17, warm = (r() - 0.5) * 0.06;
+  const pc = (paint ? paint.clone() : new THREE.Color(1, 1, 1)).multiply(new THREE.Color(tone * (1 + warm), tone, tone * (1 - warm * 1.4)));
   for (let i = 0; i < n; i++) {
     const f = Math.floor(i / per), x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
     const F = faces[f];
@@ -53,6 +58,56 @@ function blockGeometry(h: number, seed: number, paint?: THREE.Color) {
   g.setAttribute("color", new THREE.BufferAttribute(col, 3));
   g.attributes.uv.needsUpdate = true;
   return g;
+}
+
+/** posisi lampu gantung (cm) */
+const LAMP = { x: 28, y: 118, z: 20 };
+const TABLE_R = 78;
+
+/** ruangan sederhana untuk environment map (skala meter, diproyeksikan dari tengah meja) */
+function roomScene() {
+  const sc = new THREE.Scene();
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: number, side: THREE.Side = THREE.FrontSide) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.95, metalness: 0, side }));
+    m.position.set(x, y, z); sc.add(m); return m;
+  };
+  const glow = (w: number, h: number, x: number, y: number, z: number, color: number, k: number, ry = 0, rx = 0) => {
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }); mat.color.multiplyScalar(k);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); sc.add(m); return m;
+  };
+  sc.add(new THREE.AmbientLight(0xffffff, 0.6));
+  box(16, 7, 16, 0, 2.2, 0, 0x332c27, THREE.BackSide);            // dinding hangat gelap
+  box(16, 0.05, 16, 0, -0.76, 0, 0x1a120c);                         // lantai kayu gelap
+  box(3.2, 1.9, 0.5, 4.5, 0.2, -7.5, 0x3a2a1e);                     // lemari
+  box(0.5, 2.6, 2.6, 7.6, 0.0, 3.0, 0x33251b);                       // rak
+  box(2.2, 0.9, 1.0, -3.5, -0.3, 7.2, 0x4a3426);                     // sofa
+  // jendela (siang redup, dingin) di dinding kiri, dengan kusen
+  glow(2.6, 1.9, -7.95, 1.6, -1.5, 0xe4ecff, 3.2, Math.PI / 2);
+  box(0.1, 0.12, 2.8, -7.9, 1.6, -1.5, 0x1d150f); box(0.1, 2.1, 0.12, -7.9, 1.6, -1.5, 0x1d150f);
+  // lampu gantung di atas meja (sedikit ke kanan-depan) + kap
+  const s = 0.01; // cm → m
+  glow(0.5, 0.5, LAMP.x * s, LAMP.y * s, LAMP.z * s, 0xffd6a0, 40, 0, Math.PI / 2);
+  // lampu-lampu kecil hangat di kejauhan (bokeh di latar)
+  glow(0.35, 0.5, 6.0, 0.6, -7.9, 0xffc98a, 9);
+  glow(0.3, 0.45, -5.5, 0.4, 7.9, 0xffb878, 7);
+  glow(0.25, 0.35, 7.9, 1.8, -4.5, 0xffd9a8, 6, -Math.PI / 2);
+  return sc;
+}
+
+/** tekstur bayangan kontak: persegi membulat yang memudar ke luar */
+function contactTex() {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const x = c.getContext("2d")!;
+  const img = x.createImageData(128, 128);
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+    const u = Math.abs(i - 63.5) / 63.5, v = Math.abs(j - 63.5) / 63.5;
+    const d = Math.pow(Math.pow(u, 4) + Math.pow(v, 4), 0.25);     // jarak "persegi membulat"
+    const core = 7.8 / 26;                                          // setengah tapak menara relatif
+    const a = d < core ? 1 : Math.max(0, 1 - (d - core) / (1 - core));
+    img.data[(j * 128 + i) * 4 + 3] = Math.round(255 * Math.pow(a, 2.4));
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); return t;
 }
 
 export type SlotView = { layer: number; slot: number; pos: V3; rot: Q4 };
@@ -70,7 +125,8 @@ export class View {
   ghosts: THREE.Group[] = [];
   ghostSlots: SlotView[] = [];
   table!: THREE.Mesh;
-  key: THREE.DirectionalLight;
+  key: THREE.SpotLight;
+  contact!: THREE.Mesh;
   ray = new THREE.Raycaster();
   cam = { yaw: 0.65, pitch: 0.32, dist: 62, ty: 13, cx: 0, cz: 0 };
   goal: Partial<typeof this.cam> = {};
@@ -87,6 +143,11 @@ export class View {
   paintSet = "";
   disposed = false;
   private texCache = new Map<string, THREE.Texture>();
+  /* oklusi ambien (GTAO) untuk kualitas Tinggi: celah & lubang di antara balok jadi lebih gelap */
+  private composer: EffectComposer | null = null;
+  private ao: GTAOPass | null = null;
+  aoOn = false;
+  private perf = { t0: 0, last: 0, n: 0, sum: 0, done: false };
 
   constructor(public canvas: HTMLCanvasElement, quality: Quality) {
     this.quality = quality;
@@ -94,50 +155,98 @@ export class View {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === "high" ? 2 : quality === "med" ? 1.5 : 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = quality === "low" ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     this.camera = new THREE.PerspectiveCamera(36, 1, 1, 900);
 
-    // latar: ruangan gelap hangat dengan vinyet
-    const bg = document.createElement("canvas"); bg.width = 16; bg.height = 256;
-    const bx = bg.getContext("2d")!, gr = bx.createLinearGradient(0, 0, 0, 256);
-    gr.addColorStop(0, "#1a1410"); gr.addColorStop(0.55, "#2a2019"); gr.addColorStop(1, "#0d0a08");
-    bx.fillStyle = gr; bx.fillRect(0, 0, 16, 256);
-    const bgt = new THREE.CanvasTexture(bg); bgt.colorSpace = THREE.SRGBColorSpace;
-    this.scene.background = bgt;
-    this.scene.fog = new THREE.Fog(0x16110d, 150, 330);
-
+    // ruangan nyata (dibuat prosedural): lampu gantung hangat di atas meja, jendela di sisi kiri,
+    // dinding & perabot gelap. Dipakai untuk pantulan (environment) dan latar yang diburamkan
+    // seperti foto dengan ruang tajam dangkal. Semua cahaya diam di tempat: bayangan tidak ikut kamera.
     const pm = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    (this.scene as any).environmentIntensity = 0.38;
+    const env = pm.fromScene(roomScene(), 0.03).texture;
     pm.dispose();
+    this.scene.environment = env;
+    (this.scene as any).environmentIntensity = 0.6;
+    this.scene.background = env;
+    (this.scene as any).backgroundBlurriness = quality === "low" ? 0.35 : 0.5;
+    (this.scene as any).backgroundIntensity = 0.5;
 
-    const hemi = new THREE.HemisphereLight(0xfff0dc, 0x2a1c12, 0.55);
+    const hemi = new THREE.HemisphereLight(0xffe8d0, 0x2a1a10, 0.38);
     this.scene.add(hemi);
-    this.key = new THREE.DirectionalLight(0xffe7cc, 2.6);
+    // lampu gantung: sumber bayangan utama, posisi tetap agak ke kanan-depan dari menara
+    this.key = new THREE.SpotLight(0xffdcb0, 1, 0, 0.62, 0.75, 0);
+    this.key.position.set(LAMP.x, LAMP.y, LAMP.z);
+    this.key.target.position.set(0, 0, 0);
+    this.key.intensity = 3.1;
     this.key.castShadow = true;
     const sm = quality === "high" ? 2048 : 1024;
     this.key.shadow.mapSize.set(sm, sm);
-    const sc = this.key.shadow.camera;
-    sc.left = -26; sc.right = 26; sc.top = 30; sc.bottom = -26; sc.near = 10; sc.far = 260;
-    this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 0.035;
-    (this.key.shadow as any).radius = 3;
+    this.key.shadow.camera.near = 40; this.key.shadow.camera.far = 220;
+    this.key.shadow.focus = 0.62;
+    this.key.shadow.bias = -0.0002; this.key.shadow.normalBias = 0.03;
+    (this.key.shadow as any).radius = 4;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xd8e2ff, 0.35);
-    rim.position.set(-60, 50, -70);
-    this.scene.add(rim);
-    // lampu gantung: genangan cahaya hangat di meja
-    const spot = new THREE.SpotLight(0xffd9a8, 900, 240, 0.6, 0.9, 2);
-    spot.position.set(8, 110, 14); spot.target.position.set(0, 0, 0);
-    this.scene.add(spot, spot.target);
+    // cahaya jendela: dingin & lembut dari sisi kiri-belakang (tanpa bayangan)
+    const win = new THREE.DirectionalLight(0xe8eeff, 0.8);
+    win.position.set(-120, 70, -40);
+    this.scene.add(win);
+    // pantulan hangat dari meja ke bagian bawah balok
+    const bounce = new THREE.DirectionalLight(0xffb27a, 0.12);
+    bounce.position.set(10, -40, 20);
+    this.scene.add(bounce);
 
-    const tg = new THREE.CylinderGeometry(95, 95, 3, 96, 1);
+    const tg = new THREE.CylinderGeometry(TABLE_R, TABLE_R, 3, 128, 1);
     this.table = new THREE.Mesh(tg, new THREE.MeshPhysicalMaterial({ color: 0x5a4030, roughness: 0.8 }));
     this.table.position.y = -1.5;
     this.table.receiveShadow = true;
     this.scene.add(this.table);
+    // tepi meja membulat (bibir meja), memakai material yang sama
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(TABLE_R, 1.6, 12, 160), this.table.material);
+    rim.rotation.x = Math.PI / 2; rim.position.y = -1.6; rim.receiveShadow = true;
+    this.scene.add(rim);
+    // bayangan kontak lembut di kaki menara (oklusi ambien yang tidak bisa dibuat lampu)
+    this.contact = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshBasicMaterial({ map: contactTex(), transparent: true, depthWrite: false, color: 0x000000, opacity: 0.75 }));
+    if (quality === "high") this.initAO();
+    this.contact.rotation.x = -Math.PI / 2; this.contact.position.y = 0.03; this.contact.renderOrder = 1;
+    this.scene.add(this.contact);
+  }
+
+  private initAO() {
+    try {
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      const c = new EffectComposer(this.renderer, rt);
+      c.addPass(new RenderPass(this.scene, this.camera));
+      const ao = new GTAOPass(this.scene, this.camera, 1, 1);
+      ao.output = GTAOPass.OUTPUT.Default;
+      ao.blendIntensity = 0.85;
+      ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 1.2, distanceFallOff: 1, scale: 1.15, samples: 12, screenSpaceRadius: false });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, rings: 2, samples: 10 });
+      // pembantu tampilan (bingkai pilihan, panah, slot, bayangan kontak) tidak ikut menghitung oklusi
+      const orig = ao.render.bind(ao);
+      (ao as any).render = (...a: Parameters<GTAOPass["render"]>) => {
+        const hide: THREE.Object3D[] = [...this.ghosts, this.arrows, this.contact];
+        if (this.outline) hide.push(this.outline);
+        const vis = hide.map((o) => o.visible); hide.forEach((o) => (o.visible = false));
+        try { orig(...a); } finally { hide.forEach((o, i) => (o.visible = vis[i])); }
+      };
+      c.addPass(ao);
+      c.addPass(new OutputPass());
+      this.composer = c; this.ao = ao; this.aoOn = true;
+    } catch { this.composer = null; this.ao = null; this.aoOn = false; }
+  }
+  /** matikan AO bila perangkat ternyata tidak kuat (rata-rata frame > 26 ms) */
+  private watchPerf() {
+    const p = this.perf, now = performance.now();
+    if (!p.t0) { p.t0 = now; p.last = now; return; }
+    const d = now - p.last; p.last = now;
+    if (now - p.t0 < 2500 || p.done) return;
+    p.sum += d; p.n++;
+    if (p.n >= 150) {
+      p.done = true;
+      if (p.sum / p.n > 26 && this.aoOn) { this.aoOn = false; console.info("[view] AO dimatikan: rata-rata", (p.sum / p.n).toFixed(1), "ms"); }
+    }
   }
 
   private tex(url: string, color: boolean) {
@@ -294,6 +403,7 @@ export class View {
   resize() {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
+    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
     this.camera.aspect = w / h;
     // layar sempit (portrait): FOV vertikal lebih besar supaya menara muat
     this.camera.fov = w / h < 0.75 ? 40 : 34;
@@ -330,10 +440,6 @@ export class View {
     const { yaw, pitch, dist, ty, cx, cz } = this.cam;
     this.camera.position.set(cx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, cz + Math.cos(yaw) * Math.cos(pitch) * dist);
     this.camera.lookAt(cx, ty, cz);
-    // matahari mengikuti kamera sedikit (bayangan selalu jatuh menarik), tetap dari kiri-atas
-    const ly = yaw + 0.9;
-    this.key.position.set(cx + Math.sin(ly) * 70, 120, cz + Math.cos(ly) * 70);
-    this.key.target.position.set(cx, Math.min(ty, 18), cz);
   }
 
   /** proyeksi titik dunia ke piksel layar */
@@ -384,7 +490,8 @@ export class View {
     if (this.arrowsOn) for (const g of this.arrows.children) g.position.x = g.userData.sgn * (BL / 2 + 0.6 + (Math.sin(this.time * 6) * 0.5 + 0.5) * 0.7);
     this.ghostMat.opacity = 0.12 + pulse * 0.16;
     this.updateCam(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.aoOn && this.composer) { this.watchPerf(); this.composer.render(dt); }
+    else this.renderer.render(this.scene, this.camera);
   }
 
   dispose() {
@@ -393,6 +500,7 @@ export class View {
     for (const m of this.meshes) m.geometry.dispose();
     this.texCache.forEach((t) => t.dispose());
     this.mat?.dispose(); this.hiMat?.dispose(); this.badMat?.dispose();
+    this.ao?.dispose(); this.composer?.dispose();
     this.renderer.dispose();
   }
 }

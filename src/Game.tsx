@@ -165,6 +165,8 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
   return (
     <div className="fixed inset-0 bg-ink">
       <canvas ref={canvas} className="game" />
+      {/* vinyet lembut seperti foto */}
+      <div className="fixed inset-0 pointer-events-none" style={{ background: "radial-gradient(ellipse 85% 75% at 50% 46%, transparent 58%, rgba(8,5,3,0.5) 100%)" }} />
       {loading && <div className="fixed inset-0 grid place-items-center pointer-events-none"><div className="text-mute animate-pulse">{t("building")}</div></div>}
 
       {/* bar atas */}

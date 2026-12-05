@@ -145,6 +145,7 @@ export class Match {
       }
     }
 
+    this.view.setArrows(!!e.held && e.held.phase === "pull" && this.myTurn && this.phase === "turn");
     this.view.frame(dt, e, this.online && !this.authority);
     this.hudT -= dt;
     if (this.hudT <= 0) { this.hudT = 0.1; this.emit(); }
@@ -300,7 +301,7 @@ export class Match {
     for (let k = 0; k < cands.length && alive(); k++) {
       const last = k >= tries - 1;
       const b = cands[k];
-      if (!e.grab(b.id, 5 + (1 - s) * 8, last ? 4.2 : 3.6)) continue;
+      if (!e.grab(b.id, 5 + (1 - s) * 8, last ? 4.6 : 4.0)) continue;
       e.held!.jitter = (1 - s) * 0.06;
       this.view.select(b.id);
       this.aiState = "pull";
@@ -470,7 +471,7 @@ export class Match {
       this.toast("Selesaikan dulu balok yang sudah tertarik");
       return;
     }
-    e.grab(id, 14, 3.6);
+    e.grab(id, 14);
     this.view.select(id);
     audio.sfx.select();
     audio.vibrate(8);

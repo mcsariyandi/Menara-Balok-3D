@@ -77,6 +77,11 @@ export class View {
   remote = new Map<number, { p: THREE.Vector3; q: THREE.Quaternion }>();
   selected = -1;
   selBad = false;
+  // indikator balok terpilih: cangkang bercahaya (garis tepi) + panah arah geser
+  outlineMat = new THREE.MeshBasicMaterial({ color: 0xffc45c, side: THREE.BackSide, transparent: true, opacity: 0.9, depthWrite: false });
+  outline: THREE.Mesh | null = null;
+  arrows = new THREE.Group();
+  arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, depthTest: false });
   time = 0;
   quality: Quality;
   paintSet = "";
@@ -162,7 +167,7 @@ export class View {
     };
     this.mat?.dispose(); this.hiMat?.dispose(); this.badMat?.dispose();
     this.mat = new THREE.MeshPhysicalMaterial(base);
-    this.hiMat = new THREE.MeshPhysicalMaterial({ ...base, emissive: new THREE.Color(0x4a3210), emissiveIntensity: 1 });
+    this.hiMat = new THREE.MeshPhysicalMaterial({ ...base, emissive: new THREE.Color(0x6a4210), emissiveIntensity: 1 });
     this.badMat = new THREE.MeshPhysicalMaterial({ ...base, emissive: new THREE.Color(0x5a0e08), emissiveIntensity: 1 });
     for (const m of this.meshes) m.material = this.mat;
     if (this.paintSet !== (set.paint ? set.id : "")) this.rebuildGeometries(set.paint);
@@ -231,7 +236,38 @@ export class View {
   select(id: number, bad = false) {
     this.selected = id; this.selBad = bad;
     this.meshes.forEach((m, i) => { m.material = i === id ? (bad ? this.badMat : this.hiMat) : this.mat; });
+    if (this.outline) { this.outline.parent?.remove(this.outline); this.outline = null; }
+    this.arrows.parent?.remove(this.arrows);
+    const m = this.meshes[id];
+    if (!m) return;
+    const h = this.heights[id] || BH, pad = 0.32;
+    this.outline = new THREE.Mesh(m.geometry, this.outlineMat);
+    this.outline.scale.set((BL + pad) / BL, (h + pad) / h, (BW + pad) / BW);
+    this.outline.renderOrder = -1;
+    this.outlineMat.color.set(bad ? 0xff5a46 : 0xffc45c);
+    m.add(this.outline);
+    if (!bad) {
+      if (!this.arrows.children.length) {
+        // dua panah di kedua ujung balok (sumbu x lokal)
+        for (const sgn of [1, -1]) {
+          const g = new THREE.Group();
+          const head = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.1, 18), this.arrowMat);
+          head.rotation.z = -Math.PI / 2; head.position.x = 1.15;
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), this.arrowMat);
+          shaft.rotation.z = Math.PI / 2; shaft.position.x = 0.3;
+          g.add(head, shaft);
+          g.position.x = sgn * (BL / 2 + 0.5);
+          if (sgn < 0) g.rotation.y = Math.PI;
+          g.userData.sgn = sgn;
+          g.traverse((o) => { o.renderOrder = 10; });
+          this.arrows.add(g);
+        }
+      }
+      m.add(this.arrows);
+    }
   }
+  private arrowsOn = false;
+  setArrows(on: boolean) { this.arrowsOn = on; this.arrows.visible = on; }
 
   showSlots(slots: SlotView[]) {
     this.hideSlots();
@@ -343,7 +379,9 @@ export class View {
       else this.syncFromEngine(engine);
     }
     const pulse = 0.55 + Math.sin(this.time * 5) * 0.35;
-    if (this.hiMat) this.hiMat.emissiveIntensity = 0.6 + Math.sin(this.time * 4) * 0.4;
+    if (this.hiMat) this.hiMat.emissiveIntensity = 1.1 + Math.sin(this.time * 4) * 0.5;
+    this.outlineMat.opacity = 0.55 + Math.sin(this.time * 5) * 0.35;
+    if (this.arrowsOn) for (const g of this.arrows.children) g.position.x = g.userData.sgn * (BL / 2 + 0.6 + (Math.sin(this.time * 6) * 0.5 + 0.5) * 0.7);
     this.ghostMat.opacity = 0.12 + pulse * 0.16;
     this.updateCam(dt);
     this.renderer.render(this.scene, this.camera);

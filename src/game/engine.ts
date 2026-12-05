@@ -152,7 +152,8 @@ export class Engine {
         const p = i % 2 === 0 ? { x: 0, y: base + h / 2 + 0.002, z: off } : { x: off, y: base + h / 2 + 0.002, z: 0 };
         const b = this.makeBlock(id++, h, p, i % 2 === 0 ? Q_X : Q_Z, i, s);
         const j = (this.rand() - 0.5) * 0.2;
-        b.tight = r < 0.5 ? (s === 1 ? 0.08 : 0.8) : r < 0.72 ? (s === looseSide ? 0.12 : 0.75) : 0.45;
+        // pola ini meniru menara asli: biasanya ada 1 balok longgar per lapis, balok lain agak seret
+        b.tight = r < 0.38 ? (s === 1 ? 0.06 : 0.5) : r < 0.72 ? (s === looseSide ? 0.08 : s === 1 ? 0.42 : 0.55) : 0.3;
         b.tight = Math.max(0.02, Math.min(1, b.tight + j + (this.opts.rough || 0)));
       }
       base += maxH + 0.004;
@@ -165,10 +166,10 @@ export class Engine {
     if (same.length === 2) return b.tight;
     if (same.length === 0) return 1;
     // tinggal dua balok: keduanya menanggung lapis di atasnya
-    return Math.max(0.85, b.tight);
+    return Math.max(0.7, b.tight);
   }
   /** gesekan efektif balok yang sedang didorong */
-  private muFor(t: number) { return 0.02 + 0.45 * Math.pow(t, 1.5); }
+  private muFor(t: number) { return 0.018 + 0.45 * Math.pow(t, 1.6); }
 
   /** biarkan menara mengendap sebentar lalu tidurkan semua balok */
   settle(seconds = 1.2) {
@@ -257,7 +258,7 @@ export class Engine {
   /* ---------------- memegang balok ---------------- */
   /** pegang balok untuk didorong/ditarik. Balok tetap dinamis dan digerakkan oleh "jari" (gaya terbatas),
       jadi balok yang menahan beban terasa seret dan bisa ikut menyeret balok di atasnya. */
-  grab(id: number, speed = 14, force = 3.6) {
+  grab(id: number, speed = 14, force = 4.0) {
     const b = this.blocks[id];
     if (!b || b.state !== "tower") return false;
     if (this.held) this.letGo();
@@ -325,8 +326,8 @@ export class Engine {
       b.body.resetForces(false);
       b.body.addForce({ x: h.axis.x * fa - h.axis.z * fl, y: 0, z: h.axis.z * fa + h.axis.x * fl }, true);
       // tersendat-sendat (stick-slip): mendorong balok seret dengan keras membuat lapis di sekitarnya bergetar
-      if (h.strain > 0.55 && Math.abs(h.offset) < GRIP) {
-        const k = (h.strain - 0.55) * 2.2, L = b.layer;
+      if (h.strain > 0.7 && Math.abs(h.offset) < GRIP) {
+        const k = (h.strain - 0.7) * 1.6, L = b.layer;
         for (const o of this.blocks) {
           if (o.state !== "tower" || Math.abs(o.layer - L) !== 1) continue;
           const mm = o.body.mass();

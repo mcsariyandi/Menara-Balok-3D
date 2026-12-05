@@ -9,6 +9,8 @@ import { Session, MAX_PLAYERS, type Opp, type StartMsg } from "./game/online";
 import { audioSettings, sfx, unlockAudio, music, setMusicVolume } from "./game/audio";
 import { listTracks, addTracks, removeTrack, TITLES, type Track, type MusicSrc } from "./game/music";
 import { t, LANGS, isLang } from "./i18n";
+import { ChatPanel } from "./Chat";
+import { SettingsBody } from "./SettingsPanel";
 import { Avatar, Btn, Modal, Header, Toggle, Seg, Coins, Stars, AsyncImg, TowerLogo, cn, flagOf } from "./ui";
 
 export const VERSION = "1.0.0";
@@ -372,6 +374,7 @@ function Home({ go, play, update }: { go: (s: Screen) => void; play: (r: GameReq
       </div>
       <div className="panel rounded-2xl p-4 mt-3 text-xs text-mute leading-relaxed">
         <b className="text-cream">{t("howTo")}</b> {t("howToText")}
+        <div className="mt-2 text-cream/85">🔒 {t("ruleQuarter")}</div>
       </div>
     </div>
   );
@@ -576,6 +579,7 @@ function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string)
   const [, force] = useState(0);
   const [inviteOpen, setInviteOpen] = useState(false);
   useEffect(() => { s.onChange = () => force((n) => n + 1); return () => { if (s.onChange) s.onChange = null; }; }, [s]);
+  useEffect(() => s.listenChat((m) => { if (!m.me && !s.chatMuted) sfx.select(); }), [s]);
   if (s.full) return (
     <div className="panel rounded-3xl p-5 mt-4 text-center">
       <div className="text-bad">{t("roomFull", { c: s.code })}</div>
@@ -639,6 +643,7 @@ function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string)
         )}
         <Btn kind="ghost" className="w-full mt-1" onClick={leave}>{t("leaveRoom")}</Btn>
       </div>
+      {!connecting && <div className="panel rounded-3xl p-4 mt-3"><ChatPanel s={s} toast={toast} maxH={200} /></div>}
       {inviteOpen && (
         <Modal title={t("inviteTitle")} onClose={() => setInviteOpen(false)}>
           {friendsOnline.length === 0 ? <div className="text-sm text-mute">{t("noFriendsOnline", { c: s.code })}</div> :
@@ -895,105 +900,14 @@ function EditProfile({ onClose, toast }: { onClose: () => void; toast: (m: strin
   );
 }
 
-/* ================= Musik ================= */
-function MusicPanel() {
-  useProfile();
-  const st = profile.settings;
-  const [title, setTitle] = useState(music.on ? music.title : "");
-  const [tracks, setTracks] = useState<Track[]>([]);
-  const [busy, setBusy] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
-  const reload = () => listTracks().then(setTracks);
-  useEffect(() => {
-    reload();
-    music.onChange = (x) => setTitle(x.title);
-    return () => { music.onChange = null; };
-  }, []);
-  const vol = (v: number) => {
-    profile.settings.music = v; save();
-    setMusicVolume(v);
-    unlockAudio();
-    if (v > 0 && !music.on) music.set({ on: true, src: st.musicSrc });
-    if (v === 0 && music.on) { music.set({ on: false }); setTitle(""); }
-  };
-  const pick = (src: MusicSrc) => {
-    profile.settings.musicSrc = src; save();
-    unlockAudio();
-    if (st.music === 0) { profile.settings.music = 0.35; save(); setMusicVolume(0.35); }
-    music.set({ on: true, src });
-  };
-  const add = async (files: FileList | null) => {
-    if (!files || !files.length) return;
-    setBusy(true);
-    await addTracks([...files]);
-    await reload();
-    setBusy(false);
-    pick("mine");
-    await music.refresh();
-  };
-  const del = async (id: string) => { await removeTrack(id); await reload(); await music.refresh(); };
-  const on = st.music > 0;
-  return (
-    <div className="panel rounded-3xl p-4 mt-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm text-mute">{t("music")}</div>
-        <div className="text-xs text-honey-hi truncate max-w-[60%]">{on ? (title ? `♪ ${title}` : st.musicSrc === "mine" && !tracks.length ? t("noSongs") : `♪ ${TITLES[st.musicSrc]}`) : t("off")}</div>
-      </div>
-      <input type="range" min={0} max={1} step={0.05} value={st.music} onChange={(e) => vol(+e.target.value)} className="w-full accent-[#f0b45a] mt-2" />
-      <div className="mt-3">
-        <Seg value={st.musicSrc} set={pick} opts={[["chill", t("m_chill")], ["lounge", t("m_lounge")], ["acoustic", t("m_acoustic")], ["mine", t("m_mine")]]} />
-      </div>
-      {st.musicSrc === "mine" && (
-        <div className="mt-3">
-          {tracks.map((t) => (
-            <div key={t.id} className="flex items-center gap-2 py-1.5 border-b border-white/5 last:border-0">
-              <span className="text-mute">♪</span>
-              <span className="flex-1 truncate text-sm">{t.name}</span>
-              <span className="text-[10px] text-mute">{(t.size / 1048576).toFixed(1)} MB</span>
-              <button className="text-mute px-2" onClick={() => del(t.id)}>✕</button>
-            </div>
-          ))}
-          <div className="flex gap-2 mt-2">
-            <Btn small className="flex-1" disabled={busy} onClick={() => file.current?.click()}>{busy ? t("saving") : t("addSong")}</Btn>
-            {tracks.length > 1 && on && <Btn small onClick={() => music.next()}>{t("nextSong")}</Btn>}
-          </div>
-          <input ref={file} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.wav,.flac,.opus" multiple className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* ================= Pengaturan ================= */
 function Settings({ back, toast }: { back: () => void; toast: (m: string) => void }) {
-  useProfile();
   const ver = useGameVersion();
-  const s = profile.settings;
-  const set = (k: Partial<typeof s>) => { Object.assign(profile.settings, k); audioSettings.sfx = profile.settings.sfx; audioSettings.vibrate = profile.settings.vibrate; save(); };
   return (
     <>
       <Header title={t("settings")} onBack={back} />
       <div className="flex-1 min-h-0 scroll px-4 pb-4 flex flex-col">
-        <div className="panel rounded-3xl p-4 mb-3">
-          <div className="text-sm text-mute mb-2">🌐 {t("language")}</div>
-          <select value={s.lang} onChange={(e) => { const l = e.target.value; if (isLang(l)) { set({ lang: l }); sfx.click(); } }}
-            className="w-full rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-3 py-2.5 outline-none focus:border-honey">
-            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}{l.code !== "en" ? ` · ${l.en}` : ""}</option>)}
-          </select>
-        </div>
-        <div className="panel rounded-3xl p-4">
-          <div className="text-sm text-mute mb-2">{t("quality")}</div>
-          <Seg value={s.quality} set={(q) => { set({ quality: q }); toast(t("nextGame")); }} opts={[["low", t("q_low")], ["med", t("q_med")], ["high", t("q_high")]]} />
-          <div className="text-[11px] text-mute mt-2">{t("qualityNote")}</div>
-        </div>
-        <MusicPanel />
-        <div className="panel rounded-3xl p-4 mt-3">
-          <div className="text-sm text-mute">{t("sfxVol")}</div>
-          <input type="range" min={0} max={1} step={0.05} value={s.sfx} onChange={(e) => set({ sfx: +e.target.value })} className="w-full accent-[#f0b45a] mt-2" />
-          <Toggle on={s.vibrate} set={(v) => set({ vibrate: v })} label={t("vibrate")} sub={t("vibrateSub")} />
-          <Toggle on={s.camAssist} set={(v) => set({ camAssist: v })} label={t("camAssist")} sub={t("camAssistSub")} />
-          <Toggle on={s.hints} set={(v) => set({ hints: v })} label={t("hints")} sub={t("hintsSub")} />
-        </div>
+        <SettingsBody toast={toast} />
         <div className="mt-auto pt-8 text-center text-xs text-mute/70 tracking-wide">Menara Balok 3D · v{ver}</div>
       </div>
     </>

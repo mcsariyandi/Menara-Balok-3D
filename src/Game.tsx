@@ -4,9 +4,11 @@ import { profile, save, reward, checkAch, elo, tierOf, todayKey } from "./game/s
 import { levelById, LEVELS, type Level } from "./game/levels";
 import { social, postRank, seasonId, postDay } from "./game/social";
 import type { Session, StartMsg } from "./game/online";
-import { sfx, audioSettings } from "./game/audio";
+import { sfx } from "./game/audio";
+import { ChatPanel, ChatPeek } from "./Chat";
+import { SettingsBody } from "./SettingsPanel";
 import { t } from "./i18n";
-import { Avatar, Btn, Modal, Stars, Coins, TowerLogo, cn } from "./ui";
+import { Avatar, Btn, Modal, Stars, Coins, TowerLogo, Seg, cn } from "./ui";
 
 export type GameReq =
   | { kind: "career"; level: string }
@@ -27,6 +29,9 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
   const [hud, setHud] = useState<Hud | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const [paused, setPaused] = useState(false);
+  const [pauseTab, setPauseTab] = useState<"menu" | "settings">("menu");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [, force] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   const [emote, setEmote] = useState<{ who: number; e: string; k: number } | null>(null);
   const [emoOpen, setEmoOpen] = useState(false);
@@ -70,6 +75,12 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
     (window as any).__gameBack = () => { setPaused((p) => !p); return true; };
     return () => { m.destroy(); match.current = null; if (session) session.handler = null; social.setStatus("on"); (window as any).__gameBack = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // jeda: hentikan fisika, waktu & AI (kecuali online)
+  useEffect(() => { if (match.current) match.current.paused = paused && !result; if (!paused) setPauseTab("menu"); }, [paused, result]);
+  // chat: gambar ulang saat ada pesan baru (badge belum dibaca)
+  useEffect(() => (session ? session.listenChat(() => force((n) => n + 1)) : undefined), [session]);
+  const openChat = (v: boolean) => { setChatOpen(v); if (v) { setEmoOpen(false); if (session) session.unread = 0; } };
 
   // pantau koneksi pemain lain
   useEffect(() => {
@@ -194,10 +205,19 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
       {hud && hud.phase !== "over" && (
         <div className="fixed left-0 right-0 bottom-[calc(env(safe-area-inset-bottom)+84px)] flex flex-col items-center gap-2 pointer-events-none px-6">
           {hud.held === "pull" && hud.myTurn && (
-            <div className="glass rounded-full px-3 py-1.5 flex items-center gap-2 w-56">
-              <span className="text-[11px] text-mute w-10">{t("strain")}</span>
-              <div className="flex-1 h-2 rounded-full bg-black/40 overflow-hidden">
-                <div className="h-full rounded-full transition-[width] duration-100" style={{ width: `${Math.min(100, hud.strain * 100)}%`, background: hud.strain > 0.7 ? "#f08a7a" : hud.strain > 0.45 ? "#f0c060" : "#8fd3a0" }} />
+            <div className="glass rounded-2xl px-3 py-1.5 flex flex-col gap-1 w-60">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-mute w-12">{t("strain")}</span>
+                <div className="flex-1 h-2 rounded-full bg-black/40 overflow-hidden">
+                  <div className="h-full rounded-full transition-[width] duration-100" style={{ width: `${Math.min(100, hud.strain * 100)}%`, background: hud.strain > 0.7 ? "#f08a7a" : hud.strain > 0.45 ? "#f0c060" : "#8fd3a0" }} />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-mute w-12">{t("outLbl")}</span>
+                <div className="flex-1 h-2 rounded-full bg-black/40 overflow-hidden">
+                  <div className="h-full rounded-full transition-[width] duration-100" style={{ width: `${hud.out * 100}%`, background: hud.committed ? "#ff7a3d" : "#cdb79a" }} />
+                </div>
+                <span className={cn("text-[12px] w-6 text-center", hud.committed ? "" : "opacity-40 grayscale")}>{hud.committed ? "🔒" : "¼"}</span>
               </div>
             </div>
           )}
@@ -209,10 +229,16 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
       {/* tombol bawah */}
       <div className="fixed left-0 right-0 bottom-0 px-3 pb-[max(env(safe-area-inset-bottom),12px)] flex items-end justify-between pointer-events-none">
         <div className="flex gap-2 pointer-events-auto">
-          {hud?.held === "pull" && hud.myTurn && <Btn small onClick={() => m?.release()} className="glass !bg-none">{t("release")}</Btn>}
+          {hud?.held === "pull" && hud.myTurn && !hud.committed && <Btn small onClick={() => m?.release()} className="glass !bg-none">{t("release")}</Btn>}
+          {req.kind === "online" && session && (
+            <div className="relative">
+              <button aria-label={t("chatBtn")} className={cn("glass rounded-2xl w-12 h-12 text-2xl", chatOpen && "border-honey/70")} onClick={() => { sfx.click(); openChat(!chatOpen); }}>💬</button>
+              {session.unread > 0 && !chatOpen && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[#e8553a] text-white text-[11px] font-bold grid place-items-center">{Math.min(9, session.unread)}</span>}
+            </div>
+          )}
           {req.kind === "online" && (
             <div className="relative">
-              <button className="glass rounded-2xl w-12 h-12 text-2xl" onClick={() => { sfx.click(); setEmoOpen((v) => !v); }}>😊</button>
+              <button className="glass rounded-2xl w-12 h-12 text-2xl" onClick={() => { sfx.click(); setEmoOpen((v) => !v); setChatOpen(false); }}>😊</button>
               {emoOpen && (
                 <div className="glass absolute bottom-14 left-0 rounded-2xl p-2 grid grid-cols-4 gap-1 w-52 pop">
                   {EMOTES.map((e) => <button key={e} className="text-2xl h-11 rounded-xl hover:bg-white/10" onClick={() => { session?.send("emo", { e }); setEmote({ who: me, e, k: Date.now() }); setEmoOpen(false); }}>{e}</button>)}
@@ -221,18 +247,33 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
             </div>
           )}
         </div>
+        {session && req.kind === "online" && !chatOpen && <div className="fixed left-3 top-[calc(max(env(safe-area-inset-top),10px)+118px)] pointer-events-auto"><ChatPeek s={session} onOpen={() => openChat(true)} /></div>}
         <button className="glass pointer-events-auto rounded-2xl w-12 h-12 text-xl" title={t("resetCam")} onClick={() => { sfx.click(); m?.resetCamera(); }}>🎥</button>
       </div>
 
+      {chatOpen && session && req.kind === "online" && !result && (
+        <div className="fixed left-3 right-3 bottom-[calc(max(env(safe-area-inset-bottom),12px)+60px)] z-40 panel rounded-2xl p-3 pop max-w-md">
+          <ChatPanel s={session} toast={(x) => toast(x)} onClose={() => openChat(false)} maxH={150} />
+        </div>
+      )}
+
       {paused && !result && (
         <Modal title={t("pause")} onClose={() => setPaused(false)}>
+          <div className="mb-3"><Seg value={pauseTab} set={(v) => { sfx.click(); setPauseTab(v); }} opts={[["menu", t("tabGame")], ["settings", "⚙️ " + t("settings")]]} /></div>
+          {req.kind === "online" && <div className="text-[11px] text-honey-hi/90 mb-2">⏱ {t("onlineNoPause")}</div>}
+          {pauseTab === "settings" ? (
+            <div>
+              <SettingsBody inGame toast={(x) => toast(x)} onApply={(st) => { if (m) { m.cfg.camAssist = st.camAssist; m.cfg.hints = st.hints; } }} />
+              <Btn kind="honey" className="w-full mt-4" onClick={() => setPaused(false)}>{t("resume")}</Btn>
+            </div>
+          ) : (
           <div className="flex flex-col gap-2">
             <Btn kind="honey" onClick={() => setPaused(false)}>{t("resume")}</Btn>
             <Btn onClick={() => { m?.resetCamera(); setPaused(false); }}>{t("resetCam")}</Btn>
             <div className="text-xs text-mute mt-1 leading-relaxed">
               {t("controlsHelp")}
             </div>
-            <button className="text-left text-sm text-mute py-2" onClick={() => { audioSettings.sfx = audioSettings.sfx > 0 ? 0 : 0.9; profile.settings.sfx = audioSettings.sfx; save(); setPaused(false); setTimeout(() => setPaused(true)); }}>{t("sound", { s: audioSettings.sfx > 0 ? t("on") : t("off") })}</button>
+            <div className="text-xs text-cream/85 leading-relaxed rounded-xl bg-[#ff7a3d]/10 border border-[#ff7a3d]/30 px-3 py-2">🔒 <b>{t("rulesTitle")}:</b> {t("ruleQuarter")}</div>
             {req.kind === "online" || req.kind === "career" ? (
               <Btn kind="danger" onClick={() => { setPaused(false); m?.resign(); }}>{t("resign")}</Btn>
             ) : (
@@ -240,6 +281,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
             )}
             {req.kind !== "online" && <Btn kind="ghost" onClick={exit}>{t("exitMenu")}</Btn>}
           </div>
+          )}
         </Modal>
       )}
 
@@ -272,6 +314,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
               )}
               <Btn kind="ghost" onClick={exit}>{t("mainMenu")}</Btn>
             </div>
+            {req.kind === "online" && session && !session.hostGone && <div className="mt-4 text-left"><ChatPanel s={session} toast={(x) => toast(x)} maxH={110} /></div>}
           </div>
         </Modal>
       )}

@@ -3,6 +3,7 @@
    permainan dari satu tamu ke tamu lainnya. Tamu menemukan room lewat pengumuman di topik "join".
    Lobi: tamu menekan Siap, tuan rumah menekan Mulai (minimal 2 orang, semua tamu siap). */
 import { Link, MqttWs, brokerList, TOPIC, type Role } from "./net";
+import { cleanChat, keyPair, groupKey, pairKey, seal, open, b64, unb64, QUICK_CHAT } from "./chat";
 
 export type Opp = { name: string; u: string; r: number; av: string; set: string; lv: number };
 export type Member = Opp & { cid: string; ready: boolean; on: boolean };
@@ -11,6 +12,7 @@ export type StartMsg = {
   ranked: boolean; timer: number; players: Opp[]; me: number;
 };
 export const MAX_PLAYERS = 4;
+export type ChatMsg = { id: number; cid: string; u: string; name: string; text: string; q: number; me: boolean };
 const LOST_MS = 25000;
 
 type AnyLink = { send: (t: string, d?: unknown, reliable?: boolean) => void; close: () => void };
@@ -65,9 +67,21 @@ export class Session {
   private bus: JoinBus;
   private timers: number[] = [];
   private startId = 0;
+  /* chat terenkripsi */
+  chat: ChatMsg[] = [];
+  unread = 0;
+  chatMuted = false;
+  private chatSubs = new Set<(m: ChatMsg) => void>();
+  /** dengarkan pesan chat baru; mengembalikan fungsi berhenti */
+  listenChat(f: (m: ChatMsg) => void) { this.chatSubs.add(f); return () => { this.chatSubs.delete(f); }; }
+  private kp = keyPair();
+  private gk: Uint8Array | null = null;
+  private chatT = 0;
+  get chatReady() { return !!this.gk; }
 
   constructor(public code: string, public role: Role, public me: Opp, public ranked: boolean, public table: string, public max = MAX_PLAYERS) {
     this.myCid = role === "host" ? "host" : Math.random().toString(36).slice(2, 10);
+    if (role === "host") this.gk = groupKey();
     if (role === "host") {
       this.members = [{ ...me, cid: "host", ready: true, on: true }];
       this.bus = new JoinBus(code, true, (o) => this.onJoin(o), (ok) => { this.server = ok; this.changed(); });
@@ -75,7 +89,7 @@ export class Session {
       this.bus = new JoinBus(code, false, () => {}, (ok) => { this.server = ok; this.changed(); });
       const L = mkLink(`${code}/${this.myCid}`, "guest", (t, d) => this.fromHost(t, d), (s) => this.status("host", s));
       this.links.set("host", L);
-      L.send("hello", me);
+      L.send("hello", { ...me, pk: this.kp.pub });
       // umumkan diri sampai tuan rumah membalas dengan daftar lobi
       const ann = () => { if (!this.members.length && !this.closed && !this.full) this.bus.pub({ cid: this.myCid, n: me.name }); };
       ann();
@@ -118,6 +132,9 @@ export class Session {
       if (ex) Object.assign(ex, clean(d), { on: true });
       else if (this.members.length < this.max) this.members.push({ ...clean(d), cid, ready: false, on: true });
       else { this.links.get(cid)?.send("full", { started: false }, false); return; }
+      // bagikan kunci grup chat, dibungkus kunci pasangan dengan tamu ini
+      const pk = pairKey(this.kp.sk, d?.pk, `${this.code}/${cid}`);
+      if (pk && this.gk) this.links.get(cid)?.send("ck", { pk: this.kp.pub, e: seal(pk, { k: b64(this.gk) }) });
       this.broadcastLobby();
       return;
     }
@@ -127,6 +144,13 @@ export class Session {
       return;
     }
     if (t === "leave" || t === "bye") { this.dropGuest(cid); return; }
+    if (t === "chat") {
+      const m = open(this.gk, d?.e);
+      if (!m || !this.members.some((x) => x.cid === cid)) return;
+      this.addChat(cid, m, false);
+      for (const [c, L] of this.links) if (c !== cid && this.members.some((x) => x.cid === c)) L.send("chat", { e: d.e, c: cid });
+      return;
+    }
     // pesan permainan dari tamu: jalankan di sini lalu teruskan ke tamu lain
     if (!this.inGame) return;
     const f = this.order.indexOf(cid);
@@ -198,6 +222,17 @@ export class Session {
       this.changed();
       return;
     }
+    if (t === "ck") {
+      const pk = pairKey(this.kp.sk, d?.pk, `${this.code}/${this.myCid}`);
+      const m = pk ? open(pk, d?.e) : null;
+      if (m && typeof m.k === "string") { try { const k = unb64(m.k); if (k.length === 32) { this.gk = k; this.changed(); } } catch { /* abaikan */ } }
+      return;
+    }
+    if (t === "chat") {
+      const m = open(this.gk, d?.e);
+      if (m) this.addChat(String(d?.c || "host").slice(0, 12), m, false);
+      return;
+    }
     if (t === "leave" || t === "bye") { this.hostGone = true; this.handler?.("gone", { i: 0 }, 0); this.changed(); return; }
     if (t === "fw" && d) { this.handler?.(String(d.t), d.d, Number(d.f) || 0); return; }
     this.handler?.(t, d, 0);
@@ -208,6 +243,33 @@ export class Session {
     this.ready = r;
     this.links.get("host")?.send("ready", { r });
     this.changed();
+  }
+
+  /* ---------------- chat ---------------- */
+  private addChat(cid: string, d: any, me: boolean) {
+    const q = Number.isInteger(d?.q) && d.q >= 1 && d.q <= QUICK_CHAT ? d.q : 0;
+    const text = q ? "" : cleanChat(d?.m);
+    if (!q && !text) return;
+    const mem = this.members.find((x) => x.cid === cid);
+    const msg: ChatMsg = { id: Math.random(), cid, u: mem?.u || "", name: (mem?.name || "?").slice(0, 14), text, q, me };
+    this.chat = [...this.chat.slice(-59), msg];
+    if (!me) this.unread++;
+    this.chatSubs.forEach((f) => { try { f(msg); } catch { /* abaikan */ } });
+    this.changed();
+  }
+  /** kirim pesan (teks bebas atau frasa cepat). "wait" = kunci belum siap, "slow" = terlalu cepat */
+  sendChat(p: { m?: string; q?: number }): "ok" | "wait" | "slow" | "empty" {
+    if (this.closed) return "wait";
+    const payload = p.q ? { q: p.q } : { m: cleanChat(p.m) };
+    if (!p.q && !payload.m) return "empty";
+    if (!this.gk) return "wait";
+    if (Date.now() - this.chatT < 900) return "slow";
+    this.chatT = Date.now();
+    const e = seal(this.gk, payload);
+    if (this.isHost) { for (const [c, L] of this.links) if (this.members.some((x) => x.cid === c)) L.send("chat", { e, c: "host" }); }
+    else this.links.get("host")?.send("chat", { e });
+    this.addChat(this.myCid, payload, true);
+    return "ok";
   }
 
   /* ---------------- bersama ---------------- */

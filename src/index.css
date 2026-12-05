@@ -83,3 +83,6 @@ canvas.game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
   80% { transform: translate(calc(-50% + 3px), 0); }
   100% { transform: translate(-50%, 0) scale(1); }
 }
+
+.no-scrollbar{scrollbar-width:none}
+.no-scrollbar::-webkit-scrollbar{display:none}

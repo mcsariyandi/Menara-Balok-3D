@@ -10,6 +10,8 @@ export const DT = 1 / 120;
 export const CLEAR = BL + 0.35;
 /** setelah melewati jarak ini, sisa tarikan diselesaikan otomatis (tangan sudah menjepit ujungnya) */
 export const GRIP = 5.2;
+/** aturan: balok yang sudah keluar ¼ panjangnya wajib diselesaikan (tidak boleh dikembalikan / ganti balok) */
+export const COMMIT = BL / 4;
 
 export type BlockState = "tower" | "held" | "air";
 export type V3 = { x: number; y: number; z: number };
@@ -84,6 +86,7 @@ export interface Held {
   phase: "pull" | "auto" | "lift" | "hover" | "drop";
   path?: { from: V3; to: V3; rFrom: Q4; rTo: Q4; t: number; dur: number; arc: number };
   rubbing: number;       // kecepatan gesek saat ini (untuk suara)
+  maxOut: number;        // seberapa jauh balok pernah keluar dari tempatnya (cm)
 }
 
 export class Engine {
@@ -281,7 +284,7 @@ export class Engine {
     b.body.wakeUp();
     this.setFriction(b, this.muFor(this.tightness(b)), true);
     b.state = "held";
-    this.held = { id, origin: { x: t.x, y: t.y, z: t.z }, axis: longAxis(r), rot: { x: r.x, y: r.y, z: r.z, w: r.w }, offset: 0, target: 0, aim: 0, speed, force, jitter: 0, strain: 0, phase: "pull", rubbing: 0 };
+    this.held = { id, origin: { x: t.x, y: t.y, z: t.z }, axis: longAxis(r), rot: { x: r.x, y: r.y, z: r.z, w: r.w }, offset: 0, target: 0, aim: 0, speed, force, jitter: 0, strain: 0, phase: "pull", rubbing: 0, maxOut: 0 };
     return true;
   }
   /** lepaskan balok kembali ke menara (pilih balok lain) */
@@ -325,6 +328,7 @@ export class Engine {
       const t = b.body.translation(), v = b.body.linvel(), m = b.body.mass();
       const dx = t.x - h.origin.x, dz = t.z - h.origin.z;
       h.offset = dx * h.axis.x + dz * h.axis.z;
+      h.maxOut = Math.max(h.maxOut || 0, Math.abs(h.offset));
       const lat = -dx * h.axis.z + dz * h.axis.x;
       const va = v.x * h.axis.x + v.z * h.axis.z, vl = -v.x * h.axis.z + v.z * h.axis.x;
       h.rubbing = Math.abs(va);

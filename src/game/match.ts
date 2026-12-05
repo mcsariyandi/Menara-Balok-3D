@@ -2,7 +2,7 @@ import { t as tr } from "../i18n";
 /* Pengendali pertandingan: giliran, aturan, AI, input sentuh/mouse, kamera, suara, dan sinkron online.
    Online: perangkat pemain yang sedang giliran menjalankan fisika (otoritas) dan menyiarkan pose balok;
    di akhir giliran keadaan menara lengkap dikirim, lalu otoritas pindah ke lawan. */
-import { Engine, initPhysics, DT, type Block, type V3 } from "./engine";
+import { Engine, initPhysics, DT, COMMIT, type Block, type V3 } from "./engine";
 import { View, type Quality } from "./render";
 import { blockSetById } from "./skins";
 import * as audio from "./audio";
@@ -23,6 +23,7 @@ export type Hud = {
   phase: Phase; turn: number; moves: number; timeLeft: number; strain: number; hint: string;
   held: string | null; layers: number; loser: number; reason: Reason | null;
   myTurn: boolean; slowTurns: number[]; turnTimes: number[]; maxLayers: number; pulled: number[]; gone: number[];
+  committed: boolean; out: number; // balok sudah keluar ¼ (wajib diselesaikan); out = 0..1 menuju batas ¼
 };
 
 type Waiter = { t: number; res: () => void };
@@ -44,6 +45,9 @@ export class Match {
   private waiters: Waiter[] = [];
   private token = 0;
   private placed = false;
+  /** jeda (hanya berlaku di luar mode online): fisika, waktu & AI berhenti */
+  paused = false;
+  private lockedId = -1;
   private settleT = 0;
   private calmT = 0;
   private collapseT = 0;
@@ -119,7 +123,7 @@ export class Match {
   private loop = (now: number) => {
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    const dt = this.paused && !this.online ? 0 : Math.min(0.05, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     this.simTime += dt;
     for (const w of this.waiters.filter((w) => w.t <= this.simTime)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.res(); }
@@ -140,7 +144,12 @@ export class Match {
         audio.knock(im.v, (s.x / (this.canvas.clientWidth || 1)) * 2 - 1);
       }
     }
-    if (e.held && e.held.phase === "pull" && this.authority) audio.rubbing(e.held.rubbing, e.held.strain); else audio.stopRub();
+    if (e.held && e.held.phase === "pull" && this.authority && dt > 0) audio.rubbing(e.held.rubbing, e.held.strain); else audio.stopRub();
+    // balok baru saja melewati batas ¼: beri tanda (bunyi & getar) bahwa balok ini wajib diselesaikan
+    if (e.held && this.committed && this.lockedId !== e.held.id) {
+      this.lockedId = e.held.id;
+      if (this.myTurn) { audio.sfx.click(); audio.vibrate(25); }
+    }
 
     if (this.authority) this.rules(dt);
     else if (this.phase === "turn" || this.phase === "settle") { this.timeLeft = Math.max(0, this.timeLeft - dt); this.turnTime += dt; }
@@ -377,16 +386,32 @@ export class Match {
         if (disp > tol) { this.logAI(`raba-goyang L${b.layer}s${b.slot}`); await giveUp(); return "risky"; }
       }
       e.held.force = force;
-      e.setPull(dir * 20);
+      const committed = () => !!e.held && (e.held.maxOut || 0) >= COMMIT - 1e-3;
+      // titik penentuan: tarik pelan sampai tepat sebelum batas ¼ sambil merasakan menara.
+      // Setelah lewat ¼, balok wajib diselesaikan (aturan yang sama dengan pemain).
       const pFull = e.positions(); pFull.delete(b.id);
       const abortAt = 0.45 - 0.25 * s; // AI cermat lebih cepat mundur bila menara ikut terseret
+      e.setPull(dir * (COMMIT - 0.25));
+      let feel = 0;
+      while (alive() && e.held && e.held.phase === "pull" && feel < 0.5 + s * 0.6) {
+        await this.wait(0.1); feel += 0.1;
+        if (!e.held || e.held.phase !== "pull") break;
+        if (probe && (e.maxDisp(pFull) > abortAt || (e.held.strain > 0.9 && feel > 0.3))) {
+          this.logAI(`ragu L${b.layer}s${b.slot}`);
+          this.aiStuck.set(b.id, this.layerCount(b.layer));
+          await giveUp();
+          return e.maxDisp(pFull) > abortAt ? "risky" : "stuck";
+        }
+      }
+      if (!alive() || !e.held) return "dead";
+      e.setPull(dir * 20);
       let prev = Math.abs(e.held.offset), still = 0;
       while (alive() && e.held && e.held.phase !== "hover") {
         await this.wait(0.1);
         const h = e.held; if (!h) break;
         if (h.phase !== "pull") continue;
         const off = Math.abs(h.offset);
-        if (probe && off < 5 && e.maxDisp(pFull) > abortAt) {
+        if (!committed() && probe && e.maxDisp(pFull) > abortAt) {
           this.logAI(`menara-goyang L${b.layer}s${b.slot}`);
           this.aiStuck.set(b.id, this.layerCount(b.layer));
           await giveUp();
@@ -394,11 +419,17 @@ export class Match {
         }
         still = off - prev < 0.015 ? still + 0.1 : 0; prev = off;
         if (still > 1.3) {
-          // macet di tengah jalan: kembalikan dan coba balok lain
-          this.logAI(`macet L${b.layer}s${b.slot}`);
-          this.aiStuck.set(b.id, this.layerCount(b.layer));
-          await giveUp();
-          return "stuck";
+          if (!committed()) {
+            // macet sebelum ¼: kembalikan dan coba balok lain
+            this.logAI(`macet L${b.layer}s${b.slot}`);
+            this.aiStuck.set(b.id, this.layerCount(b.layer));
+            await giveUp();
+            return "stuck";
+          }
+          // sudah lewat ¼: tidak boleh mundur — tarik lebih kuat sampai keluar
+          h.force = Math.min(12, h.force + 1);
+          this.logAI(`paksa L${b.layer}s${b.slot} f${h.force.toFixed(1)}`);
+          still = 0;
         }
       }
       if (e.held && e.held.phase === "hover") { this.logAI(`ambil L${b.layer}s${b.slot}`); return "ok"; }
@@ -560,11 +591,25 @@ export class Match {
       window.setTimeout(() => { if (this.view.selected === id && this.view.selBad) this.view.select(e.held ? e.held.id : -1); }, 700);
       return;
     }
-    if (e.held && Math.abs(e.held.offset) > 1.5) {
-      this.toast(tr("finishPulled"), true);
-      audio.sfx.error(); audio.vibrate(40);
-      return;
+    if (e.held && e.held.phase === "pull") {
+      if (this.committed) { this.toast(tr("committed"), true); audio.sfx.error(); audio.vibrate(40); return; }
+      if (Math.abs(e.held.offset) > 0.4) {
+        // belum ¼: kembalikan balok sebelumnya dulu, lalu ambil balok yang baru
+        const prev = e.held.id;
+        e.setPull(0);
+        window.setTimeout(() => {
+          const h = this.engine?.held;
+          if (!this.myTurn || this.phase !== "turn" || !h || h.id !== prev || h.phase !== "pull" || this.committed) return;
+          this.engine.letGo();
+          this.pick(id);
+        }, 320);
+        return;
+      }
     }
+    this.pick(id);
+  }
+  private pick(id: number) {
+    const e = this.engine, b = e.blocks[id];
     e.grab(id, 14);
     this.view.select(id);
     audio.sfx.select();
@@ -581,6 +626,7 @@ export class Match {
       phase: this.phase, turn: this.turn, moves: this.moves, timeLeft: Math.max(0, this.timeLeft), strain: h && h.phase === "pull" ? h.strain : 0,
       hint: this.hint(), held: h ? h.phase : null, layers: e ? e.topLayer() + 1 : 0, loser: this.loser, reason: this.reason,
       myTurn: this.myTurn, slowTurns: this.slowTurns, turnTimes: this.turnTimes, maxLayers: this.maxLayers, pulled: this.pulled, gone: [...this.gone],
+      committed: this.committed, out: h && h.phase === "pull" ? Math.min(1, (h.maxOut || 0) / COMMIT) : 0,
     };
   }
   private hint() {
@@ -595,7 +641,7 @@ export class Match {
     if (!this.cfg.hints) return "";
     const h = this.engine.held;
     if (!h) return tr("hTap");
-    if (h.phase === "pull") return h.strain > 0.7 ? tr("hStuck") : tr("hDrag");
+    if (h.phase === "pull") return this.committed ? (h.strain > 0.7 ? tr("hCommitStuck") : tr("hCommit")) : h.strain > 0.7 ? tr("hStuck") : tr("hDrag");
     if (h.phase === "auto" || h.phase === "lift") return tr("hLift");
     if (h.phase === "hover") return tr("hPlace");
     return "";
@@ -603,7 +649,11 @@ export class Match {
   private emit() { if (this.engine) this.onHud(this.hud()); }
 
   /** kembalikan balok yang sedang dipegang (tombol "Lepas") */
-  release() { if (this.myTurn && this.engine.held?.phase === "pull") { this.engine.setPull(0); window.setTimeout(() => { if (this.engine.held?.phase === "pull") { this.engine.letGo(); this.view.select(-1); } }, 350); } }
+  /** balok yang sedang ditarik sudah keluar ¼ panjangnya → tidak boleh dikembalikan/diganti */
+  get committed() { const h = this.engine?.held; return !!h && h.phase === "pull" && (h.maxOut || 0) >= COMMIT - 1e-3; }
+  release() {
+    if (this.myTurn && this.committed) { this.toast(tr("committed"), true); audio.sfx.error(); audio.vibrate(40); return; }
+    if (this.myTurn && this.engine.held?.phase === "pull") { this.engine.setPull(0); window.setTimeout(() => { if (this.engine.held?.phase === "pull") { this.engine.letGo(); this.view.select(-1); } }, 350); } }
   resetCamera() { this.view.resetCam(this.engine.towerTopY()); }
 
   destroy() {

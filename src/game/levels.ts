@@ -6,7 +6,7 @@ export type Mods = {
   slippery?: boolean;   // balok licin: menara gampang tergeser
   rough?: boolean;      // balok kasar: lebih banyak balok seret
   tilt?: number;        // meja miring (derajat)
-  quake?: boolean;      // getaran berkala
+  tremor?: boolean;     // tangan sedikit gemetar saat menarik balok (semua pemain)
 };
 export type Level = { id: string; world: number; n: number; opp: string; avatar: string; skill: number; mods: Mods; goal: number; coins: number; note: string };
 
@@ -21,7 +21,7 @@ function mods(w: number, n: number): Mods {
   if (w === 1) { m.timer = n <= 3 ? 60 : 45; if (n === 5) m.rough = true; }
   if (w === 2) { if (n % 2 === 0) m.tilt = 0.8 + n * 0.12; else m.slippery = true; if (n === 6) { m.tilt = 1.3; m.slippery = true; } m.timer = 60; }
   if (w === 3) { m.rough = true; m.timer = 45; if (n >= 4) m.slippery = true; if (n === 6) m.layers = 21; }
-  if (w === 4) { m.timer = n <= 3 ? 40 : 30; if (n % 2 === 1) m.quake = true; if (n === 4) m.tilt = 1; if (n >= 5) { m.rough = true; m.quake = true; } if (n === 6) m.layers = 21; }
+  if (w === 4) { m.timer = n <= 3 ? 40 : 30; if (n % 2 === 1) m.tremor = true; if (n === 4) m.tilt = 1; if (n >= 5) { m.rough = true; m.tremor = true; } if (n === 6) m.layers = 21; }
   return m;
 }
 
@@ -46,7 +46,7 @@ function levelNote(m: Mods) {
   if (m.slippery) notes.push(t("n_slip"));
   if (m.rough) notes.push(t("n_rough"));
   if (m.tilt) notes.push(t("n_tilt", { n: m.tilt.toFixed(1) }));
-  if (m.quake) notes.push(t("n_quake"));
+  if (m.tremor) notes.push(t("n_tremor"));
   return notes.join(" · ") || t("n_std");
 }
 export const levelById = (id: string) => LEVELS.find((l) => l.id === id);

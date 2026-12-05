@@ -48,7 +48,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
     const base = { blocks: profile.equip.blocks, table: profile.equip.table, quality: set.quality, camAssist: set.camAssist, hints: set.hints };
     if (req.kind === "career") {
       const L = levelById(req.level)!;
-      cfg = { ...base, mode: "career", players: [meP, { name: L.opp, kind: "ai", av: "emo:" + L.avatar, skill: L.skill }], seed: (Math.random() * 1e9) | 0, layers: L.mods.layers || 18, timer: L.mods.timer, slippery: L.mods.slippery, rough: L.mods.rough, tilt: L.mods.tilt, quake: L.mods.quake, first: 0 };
+      cfg = { ...base, mode: "career", players: [meP, { name: L.opp, kind: "ai", av: "emo:" + L.avatar, skill: L.skill }], seed: (Math.random() * 1e9) | 0, layers: L.mods.layers || 18, timer: L.mods.timer, slippery: L.mods.slippery, rough: L.mods.rough, tilt: L.mods.tilt, tremor: L.mods.tremor, first: 0 };
     } else if (req.kind === "local") {
       const avs = ["🪵", "🦊", "🐼", "🐯"];
       cfg = { ...base, mode: "local", players: req.names.map((n, i) => ({ name: n, kind: "human", av: i === 0 ? profile.av : "emo:" + avs[i] })), seed: (Math.random() * 1e9) | 0, layers: 18, first: 0 };

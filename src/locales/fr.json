@@ -98,6 +98,7 @@
   "chatQ4": "Beau retrait !", "chatQ5": "Doucement… 🤞", "chatQ6": "GG ! On rejoue ?",
   "mShuffle": "Aléatoire", "mRepeatAll": "Tout répéter", "mRepeatOne": "Répéter ce morceau", "mRepeatOff": "Sans répétition", "mPrev": "Précédent", "mNext": "Suivant", "mPlay": "Lecture", "mPause": "Pause", "songsN": "{n} morceaux", "tapToPlay": "touche un titre pour l'écouter",
   "quakeSoon": "〰️ Petite secousse imminente, attention…",
+  "n_tremor": "Mains tremblantes",
   "opp": ["Monsieur Martin", "Petit Léo", "Madame Dubois", "Hugo", "Tante Sophie", "Papi Jean", "Gros Marcel", "Chloé", "Théo", "Mamie Odette", "Barista Lucas", "Monsieur Bernard",
     "Délégué de classe", "Léa", "Nathan", "Madame Petit", "Le surveillant", "Le proviseur", "Manon", "Kévin", "Camille", "Chef Antoine", "Papi Gaston", "Le patron du bar",
     "L'Éclair", "Mains de Glace", "L'Architecte", "Reine de la Tour", "Tenant du titre", "Légende de la ville"],

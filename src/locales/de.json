@@ -98,6 +98,7 @@
   "chatQ4": "Schöner Zug!", "chatQ5": "Ganz ruhig… 🤞", "chatQ6": "GG! Nochmal?",
   "mShuffle": "Zufällig", "mRepeatAll": "Alle wiederholen", "mRepeatOne": "Diesen Song wiederholen", "mRepeatOff": "Nicht wiederholen", "mPrev": "Zurück", "mNext": "Weiter", "mPlay": "Abspielen", "mPause": "Pause", "songsN": "{n} Songs", "tapToPlay": "Titel antippen zum Abspielen",
   "quakeSoon": "〰️ Gleich kommt ein kleines Beben, Vorsicht…",
+  "n_tremor": "Zittrige Hände",
   "opp": ["Herr Müller", "Kleiner Max", "Frau Schmidt", "Lukas", "Tante Gabi", "Opa Heinz", "Dicker Karl", "Lena", "Jonas", "Oma Hilde", "Barista Felix", "Herr Becker",
     "Klassensprecher", "Hannah", "Paul", "Frau Weber", "Hausmeister Klaus", "Der Direktor", "Mia", "Kevin", "Laura", "Koch Stefan", "Opa Fritz", "Café-Besitzer",
     "Der Blitz", "Eishand", "Der Architekt", "Turmkönigin", "Titelverteidiger", "Stadtlegende"],

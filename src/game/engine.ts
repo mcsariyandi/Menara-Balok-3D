@@ -87,6 +87,7 @@ export interface Held {
   path?: { from: V3; to: V3; rFrom: Q4; rTo: Q4; t: number; dur: number; arc: number; out?: number };
   rubbing: number;       // kecepatan gesek saat ini (untuk suara)
   maxOut: number;        // seberapa jauh balok pernah keluar dari tempatnya (cm)
+  tremor: number;        // jari gemetar: gaya getar kecil (× berat balok), ±8–11 kali/detik saat menarik
 }
 
 export class Engine {
@@ -101,6 +102,8 @@ export class Engine {
 
   heights: number[] = [];
   private calm: { id: number; until: number }[] = [];
+  /** besar getaran jari untuk setiap balok yang dipegang (level "Tangan gemetar") */
+  tremor = 0;
   private table!: RAPIER.RigidBody;
   /** gempa: meja bergetar (bukan dorongan acak per balok) */
   private quake: { t: number; dur: number; amp: number; f: number; ax: number; az: number; ph: number } | null = null;
@@ -299,7 +302,7 @@ export class Engine {
     b.body.wakeUp();
     this.setFriction(b, this.muFor(this.tightness(b)), true);
     b.state = "held";
-    this.held = { id, origin: { x: t.x, y: t.y, z: t.z }, axis: longAxis(r), rot: { x: r.x, y: r.y, z: r.z, w: r.w }, offset: 0, target: 0, aim: 0, speed, force, jitter: 0, strain: 0, phase: "pull", rubbing: 0, maxOut: 0 };
+    this.held = { id, origin: { x: t.x, y: t.y, z: t.z }, axis: longAxis(r), rot: { x: r.x, y: r.y, z: r.z, w: r.w }, offset: 0, target: 0, aim: 0, speed, force, jitter: 0, strain: 0, phase: "pull", rubbing: 0, maxOut: 0, tremor: this.tremor };
     return true;
   }
   /** lepaskan balok kembali ke menara (pilih balok lain) */
@@ -349,6 +352,11 @@ export class Engine {
       h.rubbing = Math.abs(va);
       // getaran tangan (AI ceroboh / gempa): target menyamping kecil
       const j = h.jitter ? Math.sin(this.time * 37) * h.jitter + Math.sin(this.time * 23 + 1) * h.jitter * 0.6 : 0;
+      // jari gemetar: gaya bergetar kecil (± 8–11 kali/detik) dari ujung jari, searah tarikan & ke samping.
+      // `tremor` = besar gaya relatif terhadap berat balok
+      const tw = (h.tremor || 0) * m * 981;
+      const ta = tw ? (Math.sin(this.time * 67 + 0.7) * 0.6 + Math.sin(this.time * 49 + 2.1) * 0.4) * tw : 0;
+      const tl = tw ? (Math.sin(this.time * 61) * 0.6 + Math.sin(this.time * 53 + 1.3) * 0.4) * tw * 0.7 : 0;
       const fmax = m * 981 * (h.phase === "auto" ? Math.max(h.force, 3.2) : h.force);
       // "motor" kecepatan dengan gaya terbatas: jari mengejar posisi target, tapi tenaganya ada batasnya
       const vd = Math.max(-25, Math.min(25, (h.aim - h.offset) * 14));
@@ -363,7 +371,7 @@ export class Engine {
       fl = Math.max(-fmax * 0.6, Math.min(fmax * 0.6, fl));
       h.strain = h.strain * 0.85 + (sat && Math.abs(va) < 2 ? 1 : Math.min(1, Math.abs(fa) / fmax) * 0.45) * 0.15;
       b.body.resetForces(false);
-      b.body.addForce({ x: h.axis.x * fa - h.axis.z * fl, y: 0, z: h.axis.z * fa + h.axis.x * fl }, true);
+      b.body.addForce({ x: h.axis.x * (fa + ta) - h.axis.z * (fl + tl), y: 0, z: h.axis.z * (fa + ta) + h.axis.x * (fl + tl) }, true);
       // tersendat-sendat (stick-slip): mendorong balok seret dengan keras membuat lapis di sekitarnya bergetar
       if (h.strain > 0.7 && Math.abs(h.offset) < GRIP) {
         const k = (h.strain - 0.7) * 1.6, L = b.layer;

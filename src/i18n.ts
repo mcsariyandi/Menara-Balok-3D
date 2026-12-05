@@ -115,7 +115,7 @@ const idDict = {
   chatBtn: "Chat", chatPh: "Tulis pesan…", chatSend: "Kirim", chatE2e: "terenkripsi", chatWait: "Kunci chat sedang disiapkan, coba lagi sebentar",
   chatEmpty: "Belum ada pesan. Sapa yang lain!", chatMute: "Bisukan chat", chatUnmute: "Nyalakan chat", chatMuted: "Chat dari pemain lain dibisukan",
   chatQ1: "Halo! 👋", chatQ2: "Semoga beruntung!", chatQ3: "Hampir saja! 😱", chatQ4: "Tarikan mantap!", chatQ5: "Pelan-pelan… 🤞", chatQ6: "GG! Main lagi?",
-  n_layers: "Menara {n} lapis", n_timer: "{n} dtk/giliran", n_slip: "Balok licin", n_rough: "Balok seret", n_tilt: "Meja miring {n}°", n_quake: "Gempa kecil", n_std: "Aturan standar",
+  n_layers: "Menara {n} lapis", n_timer: "{n} dtk/giliran", n_slip: "Balok licin", n_rough: "Balok seret", n_tilt: "Meja miring {n}°", n_quake: "Gempa kecil", n_tremor: "Tangan gemetar", n_std: "Aturan standar",
   w0: "Teras Rumah", wd0: "Belajar main santai bareng tetangga.", w1: "Warung Kopi", wd1: "Lawan mulai cermat, waktu mulai dibatasi.",
   w2: "Kelas Sekolah", wd2: "Meja miring dan balok licin.", w3: "Kafe Board Game", wd3: "Pemain kafe yang teliti meraba balok.",
   w4: "Turnamen Kota", wd4: "Lawan terbaik, gempa, dan waktu ketat.",

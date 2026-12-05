@@ -98,6 +98,7 @@
   "chatQ4": "Belo puxão!", "chatQ5": "Devagar… 🤞", "chatQ6": "GG! Mais uma?",
   "mShuffle": "Aleatório", "mRepeatAll": "Repetir tudo", "mRepeatOne": "Repetir esta música", "mRepeatOff": "Sem repetir", "mPrev": "Anterior", "mNext": "Próxima", "mPlay": "Tocar", "mPause": "Pausar", "songsN": "{n} músicas", "tapToPlay": "toque num título para tocar",
   "quakeSoon": "〰️ Vem aí um pequeno tremor, cuidado…",
+  "n_tremor": "Mãos trêmulas",
   "opp": ["Seu Zé", "Joãozinho", "Dona Maria", "Lucas", "Tia Cida", "Vô Tonho", "Paulão", "Bia", "Rafa", "Dona Neide", "Barista Caio", "Seu Jorge",
     "Representante de turma", "Júlia", "Pedro", "Professora Ana", "Seu Vigia", "O diretor", "Larissa", "Gabriel", "Camila", "Chef Bruno", "Vô Lauro", "Dono do café",
     "O Relâmpago", "Mão Gelada", "O Arquiteto", "Rainha da Torre", "Atual Campeão", "Lenda da Cidade"],

@@ -98,6 +98,7 @@
   "chatQ4": "Bel colpo!", "chatQ5": "Piano piano… 🤞", "chatQ6": "GG! Un'altra?",
   "mShuffle": "Casuale", "mRepeatAll": "Ripeti tutto", "mRepeatOne": "Ripeti questo brano", "mRepeatOff": "Nessuna ripetizione", "mPrev": "Precedente", "mNext": "Successivo", "mPlay": "Riproduci", "mPause": "Pausa", "songsN": "{n} brani", "tapToPlay": "tocca un titolo per ascoltarlo",
   "quakeSoon": "〰️ Sta per arrivare una piccola scossa, attenzione…",
+  "n_tremor": "Mani tremanti",
   "opp": ["Signor Rossi", "Pierino", "Signora Bianchi", "Luca", "Zia Rosa", "Nonno Pino", "Il Gigi", "Giulia", "Matteo", "Nonna Lina", "Barista Marco", "Signor Ferrari",
     "Rappresentante di classe", "Sofia", "Lorenzo", "Prof.ssa Conti", "Il bidello Franco", "Il preside", "Chiara", "Kevin", "Martina", "Chef Alessio", "Nonno Aldo", "Il titolare",
     "Il Fulmine", "Mani di Ghiaccio", "L'Architetto", "Regina della Torre", "Campione in carica", "Leggenda della città"],

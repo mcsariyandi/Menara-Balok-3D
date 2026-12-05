@@ -12,7 +12,7 @@ export type Player = { name: string; kind: PlayerKind; av: string; skill?: numbe
 export type MatchMode = "career" | "local" | "practice" | "daily" | "online";
 export type MatchConfig = {
   mode: MatchMode; players: Player[]; seed: number; layers: number;
-  timer?: number; slippery?: boolean; rough?: boolean; tilt?: number; quake?: boolean;
+  timer?: number; slippery?: boolean; rough?: boolean; tilt?: number; tremor?: boolean;
   blocks: string; table: string; quality: Quality; camAssist: boolean; hints: boolean;
   first?: number; me?: number;
   send?: (t: string, d?: unknown, reliable?: boolean) => void;
@@ -51,8 +51,6 @@ export class Match {
   private settleT = 0;
   private calmT = 0;
   private collapseT = 0;
-  private quakeT = 6;
-  private quakeWarned = false;
   private sendT = 0;
   private hudT = 0;
   private toastMsg = "";
@@ -93,6 +91,7 @@ export class Match {
     await initPhysics();
     const c = this.cfg;
     this.engine = new Engine({ seed: c.seed, layers: c.layers, friction: c.slippery ? 0.36 : 0.5, tilt: c.tilt, rough: c.rough ? 0.12 : 0 });
+    this.engine.tremor = c.tremor ? 0.3 : 0;
     this.engine.settle();
     this.lastSnap = this.engine.snapshot();
     this.maxLayers = c.layers;
@@ -180,12 +179,6 @@ export class Match {
       if (this.cfg.timer && this.phase === "turn") {
         this.timeLeft -= dt;
         if (this.timeLeft <= 0) { this.collapse(this.turn, "time"); return; }
-      }
-      if (this.cfg.quake) {
-        this.quakeT -= dt;
-        // aba-aba dulu (pemberitahuan kecil, bukan peringatan merah), lalu meja bergetar
-        if (!this.quakeWarned && this.quakeT <= 1.6) { this.quakeWarned = true; this.toast(tr("quakeSoon")); audio.vibrate(30); }
-        if (this.quakeT <= 0) { this.quakeT = 12 + Math.random() * 5; this.quakeWarned = false; e.shake(18 + Math.random() * 10); audio.vibrate(120); }
       }
       const fell = e.fallen();
       if (fell.length) {

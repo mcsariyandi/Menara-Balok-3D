@@ -5,7 +5,7 @@ import { LEVELS, WORLDS, unlocked } from "./game/levels";
 import { BLOCK_SETS, TABLES, previewBlock, previewTable } from "./game/skins";
 import { social, searchPlayers, fetchRanks, fetchDay, seasonId, type Person, type Invite, type PubProfile, type RankEntry, type DayEntry } from "./game/social";
 import { claimNick, newRoomCode, cleanCode, Matchmaker } from "./game/net";
-import { Session, type Opp, type StartMsg } from "./game/online";
+import { Session, MAX_PLAYERS, type Opp, type StartMsg } from "./game/online";
 import { audioSettings, sfx, unlockAudio, music, setMusicVolume } from "./game/audio";
 import { listTracks, addTracks, removeTrack, TITLES, type Track, type MusicSrc } from "./game/music";
 import { Avatar, Btn, Modal, Header, Toggle, Seg, Coins, Stars, AsyncImg, TowerLogo, cn, flagOf } from "./ui";
@@ -148,11 +148,14 @@ export default function App() {
   /** mulai sesi online (dipakai main cepat, room, undangan teman) */
   const openSession = (code: string, role: "host" | "guest", ranked: boolean) => {
     session.current?.close();
-    const s = new Session(code, role, myOpp(), ranked, profile.equip.table);
+    const s = new Session(code, role, myOpp(), ranked, profile.equip.table, ranked ? 2 : MAX_PLAYERS);
     session.current = s;
-    s.onStart = (st: StartMsg) => play({ kind: "online", start: st, me: role === "host" ? 0 : 1 });
+    (window as any).__session = s;
+    (window as any).__openSession = openSession;
+    s.onStart = (st: StartMsg) => play({ kind: "online", start: st, me: st.me });
     return s;
   };
+  (window as any).__openSession = openSession;
   const acceptInvite = (inv: Invite) => {
     social.replyInvite(inv, true);
     setInvite(null);
@@ -169,6 +172,7 @@ export default function App() {
     return (
       <>
         <Game key={game.key} req={game.req} session={session.current} toast={toast} onExit={endGame}
+          onLobby={() => { session.current?.backToLobby(); setGame(null); setScreen("online"); publishMe(); }}
           onNext={(r) => { if (r.kind === "daily") r = { kind: "daily" }; setGame({ req: r, key: Date.now() }); }} />
         {toastMsg && <Toast m={toastMsg} />}
         {invite && <InvitePop inv={invite} onNo={() => { social.replyInvite(invite, false, true); setInvite(null); }} onYes={() => toast("Selesaikan pertandingan ini dulu")} />}
@@ -263,7 +267,7 @@ function InvitePop({ inv, onYes, onNo }: { inv: Invite; onYes: () => void; onNo:
   return (
     <div className="fixed left-3 right-3 top-[max(env(safe-area-inset-top),12px)] z-[70] panel rounded-2xl p-3 flex items-center gap-3 pop">
       <span className="text-2xl">✉️</span>
-      <div className="flex-1 min-w-0"><div className="font-semibold truncate">{inv.n} mengajakmu duel</div><div className="text-xs text-mute">Room {inv.code}</div></div>
+      <div className="flex-1 min-w-0"><div className="font-semibold truncate">{inv.n} mengajakmu main</div><div className="text-xs text-mute">Room {inv.code}</div></div>
       <Btn small onClick={onNo}>Tolak</Btn><Btn small kind="honey" onClick={onYes}>Main</Btn>
     </div>
   );
@@ -509,24 +513,7 @@ function Online({ back, session, openSession, toast }: { back: () => void; sessi
       <div className="px-4"><Seg value={tab} set={setTab} opts={[["play", "Main"], ["rank", "Peringkat"]]} /></div>
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         {tab === "play" && (s ? (
-          <div className="panel rounded-3xl p-5 mt-4 text-center">
-            {s.full ? <div className="text-bad">Room sudah penuh.</div> : s.role === "host" ? (
-              <>
-                <div className="text-sm text-mute">{s.ranked ? "Menghubungkan ke lawan…" : "Bagikan kode ini ke temanmu"}</div>
-                {!s.ranked && <button onClick={() => copy(s.code)} className="font-mono text-5xl tracking-[0.3em] text-honey-hi my-3">{s.code}</button>}
-                <div className="text-sm">{s.opp ? `${s.opp.name} bergabung!` : s.server ? "Menunggu lawan bergabung…" : "Menghubungkan ke server…"}</div>
-                {!s.ranked && <div className="flex gap-2 mt-4"><Btn className="flex-1" onClick={() => copy(s.code)}>Salin</Btn><Btn className="flex-1" onClick={() => share(s.code)}>Bagikan</Btn></div>}
-              </>
-            ) : (
-              <>
-                <div className="text-sm text-mute">Room <b className="font-mono text-cream">{s.code}</b></div>
-                <div className="mt-3">{s.peer ? "Terhubung, menunggu tuan rumah memulai…" : s.server ? "Mencari tuan rumah…" : "Menghubungkan ke server…"}</div>
-              </>
-            )}
-            <div className="mt-4 flex justify-center animate-pulse"><TowerLogo size={48} /></div>
-            <Btn kind="ghost" className="mt-2" onClick={() => { s.close(); session.current = null; force((n) => n + 1); }}>Batal</Btn>
-          </div>
-        ) : (
+          <Lobby s={s} copy={copy} share={share} toast={toast} leave={() => { s.close(); session.current = null; force((n) => n + 1); }} />        ) : (
           <>
             <div className="panel rounded-3xl p-4 mt-4">
               <div className="flex items-center gap-3">
@@ -544,7 +531,7 @@ function Online({ back, session, openSession, toast }: { back: () => void; sessi
                   className="flex-1 min-w-0 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-4 py-3 font-mono text-xl tracking-[0.3em] uppercase outline-none focus:border-honey" />
                 <Btn kind="honey" onClick={join}>Gabung</Btn>
               </div>
-              <div className="text-[11px] text-mute mt-3">Atau ajak langsung dari tab Teman. Room teman tidak memengaruhi rating.</div>
+              <div className="text-[11px] text-mute mt-3">Room untuk 2–4 pemain. Tamu menekan Siap, tuan rumah menekan Mulai. Room teman tidak memengaruhi rating.</div>
             </div>
           </>
         ))}
@@ -564,6 +551,91 @@ function Online({ back, session, openSession, toast }: { back: () => void; sessi
         )}
       </div>
     </>
+  );
+}
+
+/* ================= Lobi room (2–4 pemain) ================= */
+function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string) => void; share: (t: string) => void; toast: (m: string) => void; leave: () => void }) {
+  useSocial();
+  const [, force] = useState(0);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  useEffect(() => { s.onChange = () => force((n) => n + 1); return () => { if (s.onChange) s.onChange = null; }; }, [s]);
+  if (s.full) return (
+    <div className="panel rounded-3xl p-5 mt-4 text-center">
+      <div className="text-bad">Room {s.code} sudah penuh atau permainan sudah dimulai.</div>
+      <Btn className="mt-4" onClick={leave}>Kembali</Btn>
+    </div>
+  );
+  if (s.hostGone) return (
+    <div className="panel rounded-3xl p-5 mt-4 text-center">
+      <div className="text-bad">Tuan rumah menutup room.</div>
+      <Btn className="mt-4" onClick={leave}>Kembali</Btn>
+    </div>
+  );
+  const slots = Array.from({ length: s.max }, (_, i) => s.members[i]);
+  const guests = s.members.slice(1);
+  const waitingFor = guests.filter((m) => !m.ready).map((m) => m.name);
+  const friendsOnline = social.friends.filter((f) => { const p = social.online(f.u); return p && p.s !== "play" && !s.members.some((m) => m.u === f.u); });
+  const connecting = !s.server || (!s.isHost && !s.members.length);
+  return (
+    <div className="mt-4">
+      <div className="panel rounded-3xl p-4">
+        <div className="flex items-center justify-between">
+          <div className="text-sm text-mute">{s.ranked ? "Main Cepat" : "Room"}</div>
+          <div className="text-xs text-mute">{s.members.length}/{s.max} pemain</div>
+        </div>
+        {!s.ranked && (
+          <div className="flex items-center gap-3 mt-1">
+            <button onClick={() => copy(s.code)} className="font-mono text-4xl tracking-[0.28em] text-honey-hi">{s.code}</button>
+            <div className="flex-1" />
+            <Btn small onClick={() => copy(s.code)}>Salin</Btn>
+            <Btn small onClick={() => share(s.code)}>Bagikan</Btn>
+          </div>
+        )}
+        <div className="mt-3 flex flex-col gap-2">
+          {slots.map((m, i) => m ? (
+            <div key={m.cid} className={cn("flex items-center gap-3 rounded-2xl bg-black/20 px-3 py-2", !m.on && "opacity-50")}>
+              <Avatar av={m.av} size={38} />
+              <div className="flex-1 min-w-0">
+                <div className="font-semibold truncate">{m.name}{m.cid === s.myCid || (s.isHost && i === 0) ? " (kamu)" : ""}</div>
+                <div className="text-[11px] text-mute">Lv {m.lv}{!m.on ? " · terputus" : ""}</div>
+              </div>
+              {i === 0 ? <span className="text-xs text-honey-hi">👑 Tuan rumah</span>
+                : m.ready ? <span className="text-xs text-ok font-semibold">✓ Siap</span>
+                : <span className="text-xs text-mute">Belum siap</span>}
+            </div>
+          ) : (
+            <div key={"e" + i} className="flex items-center gap-3 rounded-2xl border border-dashed border-white/10 px-3 py-2 text-mute">
+              <div className="w-[38px] h-[38px] rounded-full border border-dashed border-white/15 grid place-items-center text-sm">+</div>
+              <div className="text-sm">{connecting && i === 1 ? "Menghubungkan…" : "Menunggu pemain…"}</div>
+            </div>
+          ))}
+        </div>
+        {s.isHost ? (
+          <>
+            <Btn kind="honey" className="w-full mt-4" disabled={!s.canStart} onClick={() => { if (!s.begin()) toast("Semua pemain harus siap"); }}>
+              {s.members.length < 2 ? "Menunggu pemain lain…" : waitingFor.length ? `Menunggu ${waitingFor.join(", ")} siap…` : `▶ Mulai (${s.members.length} pemain)`}
+            </Btn>
+            {!s.ranked && <Btn className="w-full mt-2" disabled={s.members.length >= s.max} onClick={() => setInviteOpen(true)}>✉️ Ajak teman</Btn>}
+          </>
+        ) : (
+          !s.ranked && <Btn kind={s.ready ? "wood" : "honey"} className="w-full mt-4" disabled={connecting} onClick={() => s.setReady(!s.ready)}>{connecting ? "Menghubungkan ke room…" : s.ready ? "✓ Siap — menunggu tuan rumah mulai (ketuk untuk batal)" : "Siap"}</Btn>
+        )}
+        <Btn kind="ghost" className="w-full mt-1" onClick={leave}>Keluar dari room</Btn>
+      </div>
+      {inviteOpen && (
+        <Modal title="Ajak teman" onClose={() => setInviteOpen(false)}>
+          {friendsOnline.length === 0 ? <div className="text-sm text-mute">Tidak ada teman yang sedang online. Bagikan kode room <b className="text-cream">{s.code}</b> saja.</div> :
+            friendsOnline.map((f) => (
+              <div key={f.u} className="flex items-center gap-2 py-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-ok" />
+                <span className="flex-1 truncate">{f.n}</span>
+                <Btn small kind="honey" onClick={() => { social.invite(f, s.code, "room"); toast(`Ajakan terkirim ke ${f.n}`); }}>Ajak</Btn>
+              </div>
+            ))}
+        </Modal>
+      )}
+    </div>
   );
 }
 

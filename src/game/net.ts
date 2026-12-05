@@ -7,7 +7,7 @@ const BROKERS = [
   "wss://broker.hivemq.com:8884/mqtt",
   "wss://test.mosquitto.org:8081/mqtt",
 ];
-const TOPIC = "menarabalok3d/v1";
+export const TOPIC = "menarabalok3d/v1";
 export const NET_VERSION = 1;
 const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 

@@ -1,121 +1,289 @@
-/* Sesi duel online di atas Link (MQTT publik): jabat tangan, mulai pertandingan, main lagi. */
-import { Link, type Role } from "./net";
+/* Sesi online 2–4 pemain di atas Link (MQTT publik).
+   Pola bintang: tuan rumah membuka satu jalur andal (Link) ke tiap tamu dan meneruskan pesan
+   permainan dari satu tamu ke tamu lainnya. Tamu menemukan room lewat pengumuman di topik "join".
+   Lobi: tamu menekan Siap, tuan rumah menekan Mulai (minimal 2 orang, semua tamu siap). */
+import { Link, MqttWs, brokerList, TOPIC, type Role } from "./net";
 
 export type Opp = { name: string; u: string; r: number; av: string; set: string; lv: number };
-export type StartMsg = { id: number; seed: number; first: number; layers: number; blocks: string; table: string; ranked: boolean; host: Opp; guest: Opp; timer: number };
+export type Member = Opp & { cid: string; ready: boolean; on: boolean };
+export type StartMsg = {
+  id: number; seed: number; first: number; layers: number; blocks: string; table: string;
+  ranked: boolean; timer: number; players: Opp[]; me: number;
+};
+export const MAX_PLAYERS = 4;
+const LOST_MS = 25000;
+
+type AnyLink = { send: (t: string, d?: unknown, reliable?: boolean) => void; close: () => void };
+const local = () => !!(window as any).__LOCALNET;
+
+/** jalur andal satu pasang (Link MQTT, atau BroadcastChannel saat uji lokal) */
+function mkLink(code: string, role: Role, onMsg: (t: string, d: any) => void, onStatus: (s: { server: boolean; peer: boolean }) => void): AnyLink {
+  if (local()) return new LocalLink(code, role, { onMessage: onMsg, onStatus });
+  return new Link(code, role, { onMessage: onMsg, onStatus });
+}
+
+/** kanal pengumuman "aku mau masuk room ini" (tidak andal, diulang berkala) */
+class JoinBus {
+  conns: MqttWs[] = [];
+  ch: BroadcastChannel | null = null;
+  topic: string;
+  constructor(code: string, listen: boolean, onMsg: (o: any) => void, public onConn: (ok: boolean) => void) {
+    this.topic = `${TOPIC}/${code}/join`;
+    const handle = (raw: string) => { try { onMsg(JSON.parse(raw)); } catch { /* abaikan */ } };
+    if (local()) {
+      this.ch = new BroadcastChannel("mbjoin-" + code);
+      if (listen) this.ch.onmessage = (m) => handle(m.data);
+      setTimeout(() => onConn(true), 30);
+    } else {
+      this.conns = brokerList().map((u) => new MqttWs(u, listen ? [this.topic] : [], (_t, p) => handle(p), () => onConn(this.conns.some((c) => c.ready))));
+    }
+  }
+  pub(o: unknown) {
+    const s = JSON.stringify(o);
+    if (this.ch) this.ch.postMessage(s);
+    for (const c of this.conns) if (c.ready) c.publish(this.topic, s);
+  }
+  close() { this.ch?.close(); this.conns.forEach((c) => c.close()); }
+}
 
 export class Session {
-  link: Link | LocalLink;
-  opp: Opp | null = null;
+  members: Member[] = [];          // urutan lobi; [0] = tuan rumah
   start: StartMsg | null = null;
-  server = false; peer = false;
-  lostAt = 0;
-  handler: ((t: string, d: any) => void) | null = null;
+  inGame = false;
+  order: string[] = [];            // cid per indeks pemain saat permainan berjalan
+  server = false;
+  full = false;
+  hostGone = false;
+  closed = false;
+  myCid: string;
+  handler: ((t: string, d: any, from: number) => void) | null = null;
   onStart: ((s: StartMsg) => void) | null = null;
   onChange: (() => void) | null = null;
-  wantAgain = false; oppAgain = false;
-  lastLoser = -1;
-  closed = false;
-  private helloT = 0;
-  full = false;
+  private links = new Map<string, AnyLink>();
+  private peerOk = new Map<string, boolean>();
+  private lostAt = new Map<string, number>();
+  private bus: JoinBus;
+  private timers: number[] = [];
+  private startId = 0;
 
-  constructor(public code: string, public role: Role, public me: Opp, public ranked: boolean, public table: string) {
-    const L: any = (window as any).__LOCALNET ? LocalLink : Link;
-    this.link = new L(code, role, {
-      onMessage: (t: string, d: any) => this.msg(t, d),
-      onStatus: (s: { server: boolean; peer: boolean }) => {
-        this.server = s.server;
-        if (this.peer && !s.peer) this.lostAt = Date.now();
-        if (s.peer) this.lostAt = 0;
-        this.peer = s.peer;
-        this.onChange?.();
-      },
-    });
-    if (role === "guest") {
-      this.link.send("hello", this.me);
-      this.helloT = window.setInterval(() => { if (!this.start && !this.closed) this.link.send("hello", this.me, false); }, 2500);
+  constructor(public code: string, public role: Role, public me: Opp, public ranked: boolean, public table: string, public max = MAX_PLAYERS) {
+    this.myCid = role === "host" ? "host" : Math.random().toString(36).slice(2, 10);
+    if (role === "host") {
+      this.members = [{ ...me, cid: "host", ready: true, on: true }];
+      this.bus = new JoinBus(code, true, (o) => this.onJoin(o), (ok) => { this.server = ok; this.changed(); });
+    } else {
+      this.bus = new JoinBus(code, false, () => {}, (ok) => { this.server = ok; this.changed(); });
+      const L = mkLink(`${code}/${this.myCid}`, "guest", (t, d) => this.fromHost(t, d), (s) => this.status("host", s));
+      this.links.set("host", L);
+      L.send("hello", me);
+      // umumkan diri sampai tuan rumah membalas dengan daftar lobi
+      const ann = () => { if (!this.members.length && !this.closed && !this.full) this.bus.pub({ cid: this.myCid, n: me.name }); };
+      ann();
+      this.timers.push(window.setInterval(ann, 1500));
     }
+    this.timers.push(window.setInterval(() => this.watch(), 1000));
   }
 
-  private newStart(): StartMsg {
-    const first = this.lastLoser >= 0 ? this.lastLoser : Math.random() < 0.5 ? 0 : 1;
-    return {
-      id: (this.start?.id || 0) + 1, seed: Math.floor(Math.random() * 1e9), first, layers: 18,
-      blocks: this.me.set, table: this.table, ranked: this.ranked, host: this.me, guest: this.opp!, timer: 60,
-    };
+  get isHost() { return this.role === "host"; }
+  private changed() { this.onChange?.(); }
+  private status(cid: string, s: { server: boolean; peer: boolean }) {
+    if (!this.isHost) this.server = s.server || this.server;
+    const was = this.peerOk.get(cid);
+    this.peerOk.set(cid, s.peer);
+    if (s.peer) this.lostAt.delete(cid);
+    else if (was && !this.lostAt.has(cid)) this.lostAt.set(cid, Date.now());
+    const m = this.members.find((x) => x.cid === cid);
+    if (m && m.on !== s.peer && cid !== "host") { m.on = s.peer; if (this.isHost) this.broadcastLobby(); }
+    this.changed();
   }
 
-  private msg(t: string, d: any) {
+  /* ---------------- tuan rumah ---------------- */
+  private onJoin(o: any) {
+    const cid = typeof o?.cid === "string" ? o.cid.replace(/[^a-z0-9]/g, "").slice(0, 12) : "";
+    if (!cid || this.links.has(cid) || this.closed) return;
+    const L = mkLink(`${this.code}/${cid}`, "host", (t, d) => this.fromGuest(cid, t, d), (s) => this.status(cid, s));
+    if (this.members.length >= this.max || this.inGame) {
+      L.send("full", { started: this.inGame }, false);
+      window.setTimeout(() => { L.send("full", { started: this.inGame }, false); }, 600);
+      window.setTimeout(() => L.close(), 2500);
+      return;
+    }
+    this.links.set(cid, L);
+  }
+  private fromGuest(cid: string, t: string, d: any) {
     if (this.closed) return;
-    if (t === "full") { this.full = true; this.onChange?.(); return; }
-    if (t === "hello" && this.role === "host" && d && typeof d.name === "string") {
-      this.opp = clean(d);
-      if (!this.start) { this.start = this.newStart(); this.link.send("start", this.start); this.onStart?.(this.start); }
-      this.onChange?.();
+    if (t === "hello") {
+      if (this.inGame) return;
+      const ex = this.members.find((m) => m.cid === cid);
+      if (ex) Object.assign(ex, clean(d), { on: true });
+      else if (this.members.length < this.max) this.members.push({ ...clean(d), cid, ready: false, on: true });
+      else { this.links.get(cid)?.send("full", { started: false }, false); return; }
+      this.broadcastLobby();
       return;
     }
-    if (t === "start" && this.role === "guest" && d && d.host) {
-      if (this.start && this.start.id >= d.id) return;
-      this.start = d as StartMsg;
-      this.opp = clean(d.host);
-      this.wantAgain = false; this.oppAgain = false;
-      clearInterval(this.helloT);
-      this.onStart?.(this.start);
-      this.onChange?.();
+    if (t === "ready") {
+      const m = this.members.find((x) => x.cid === cid);
+      if (m && !this.inGame) { m.ready = !!d?.r; this.broadcastLobby(); }
       return;
     }
-    if (t === "again") {
-      this.oppAgain = true; this.onChange?.();
-      this.maybeRestart();
-      return;
-    }
-    if (t === "leave") { this.lostAt = 1; this.peer = false; this.onChange?.(); this.handler?.("left", null); return; }
-    this.handler?.(t, d);
+    if (t === "leave" || t === "bye") { this.dropGuest(cid); return; }
+    // pesan permainan dari tamu: jalankan di sini lalu teruskan ke tamu lain
+    if (!this.inGame) return;
+    const f = this.order.indexOf(cid);
+    if (f < 0) return;
+    this.handler?.(t, d, f);
+    const rel = t !== "st";
+    for (const [c, L] of this.links) if (c !== cid && this.order.includes(c)) L.send("fw", { t, d, f }, rel);
   }
-
-  send(t: string, d?: unknown, reliable = true) { if (!this.closed) this.link.send(t, d, reliable); }
-
-  /** minta main lagi (keduanya harus setuju) */
-  again(loser: number) {
-    this.lastLoser = loser;
-    this.wantAgain = true;
-    this.send("again", {});
-    this.onChange?.();
-    this.maybeRestart();
+  private dropGuest(cid: string) {
+    const L = this.links.get(cid);
+    if (this.inGame) {
+      const i = this.order.indexOf(cid);
+      if (i > 0) { this.sendAll("gone", { i }); this.handler?.("gone", { i }, 0); }
+      const m = this.members.find((x) => x.cid === cid); if (m) m.on = false;
+    } else {
+      this.members = this.members.filter((m) => m.cid !== cid);
+    }
+    this.links.delete(cid); this.peerOk.delete(cid); this.lostAt.delete(cid);
+    window.setTimeout(() => L?.close(), 300);
+    this.broadcastLobby();
   }
-  private maybeRestart() {
-    if (this.role !== "host" || !this.wantAgain || !this.oppAgain || !this.opp) return;
-    this.wantAgain = false; this.oppAgain = false;
-    this.start = this.newStart();
-    this.send("start", this.start);
+  private sendAll(t: string, d?: unknown, rel = true) { for (const [c, L] of this.links) if (!this.inGame || this.order.includes(c)) L.send(t, d, rel); }
+  broadcastLobby() {
+    if (!this.isHost) return;
+    const members = this.members.map((m) => ({ ...m }));
+    for (const [cid, L] of this.links) if (this.members.some((m) => m.cid === cid)) L.send("lobby", { members, max: this.max, inGame: this.inGame });
+    this.changed();
+    // main cepat (rating): mulai otomatis begitu lawan siap (sekali saja)
+    if (this.ranked && this.startId === 0 && this.canStart) window.setTimeout(() => { if (this.startId === 0) this.begin(); }, 300);
+  }
+  get canStart() { return this.isHost && !this.inGame && this.members.length >= 2 && this.members.slice(1).every((m) => m.ready && m.on); }
+  /** tuan rumah memulai permainan */
+  begin(timer = 60) {
+    if (!this.canStart) return false;
+    this.order = this.members.map((m) => m.cid);
+    const players: Opp[] = this.members.map(({ cid: _c, ready: _r, on: _o, ...o }) => o);
+    const base = {
+      id: ++this.startId, seed: Math.floor(Math.random() * 1e9), first: Math.floor(Math.random() * players.length), layers: 18,
+      blocks: this.me.set, table: this.table, ranked: this.ranked, timer, players,
+    };
+    this.inGame = true;
+    this.order.forEach((cid, k) => { if (k > 0) this.links.get(cid)?.send("start", { ...base, me: k }); });
+    this.start = { ...base, me: 0 };
     this.onStart?.(this.start);
+    this.broadcastLobby();
+    return true;
   }
 
+  /* ---------------- tamu ---------------- */
+  private fromHost(t: string, d: any) {
+    if (this.closed) return;
+    if (t === "full") { if (!this.members.length) { this.full = true; this.changed(); } return; }
+    if (t === "lobby" && d && Array.isArray(d.members)) {
+      this.members = d.members.map((m: any) => ({ ...clean(m), cid: String(m.cid || ""), ready: !!m.ready, on: m.on !== false })).slice(0, MAX_PLAYERS);
+      this.max = Number(d.max) || MAX_PLAYERS;
+      const mine = this.members.find((m) => m.cid === this.myCid);
+      if (!d.inGame && this.inGame && !this.start) this.inGame = false;
+      if (mine) this.ready = mine.ready;
+      // main cepat (rating): langsung siap
+      if (this.ranked && mine && !this.ready && !this.inGame && !this.start) this.setReady(true);
+      this.changed();
+      return;
+    }
+    if (t === "start" && d && Array.isArray(d.players)) {
+      if (this.start && this.start.id >= d.id && this.inGame) return;
+      this.start = d as StartMsg;
+      this.inGame = true;
+      this.onStart?.(this.start);
+      this.changed();
+      return;
+    }
+    if (t === "leave" || t === "bye") { this.hostGone = true; this.handler?.("gone", { i: 0 }, 0); this.changed(); return; }
+    if (t === "fw" && d) { this.handler?.(String(d.t), d.d, Number(d.f) || 0); return; }
+    this.handler?.(t, d, 0);
+  }
+  ready = false;
+  setReady(r: boolean) {
+    if (this.isHost) return;
+    this.ready = r;
+    this.links.get("host")?.send("ready", { r });
+    this.changed();
+  }
+
+  /* ---------------- bersama ---------------- */
+  /** kirim pesan permainan ke semua pemain lain */
+  send(t: string, d?: unknown, reliable = true) {
+    if (this.closed) return;
+    if (this.isHost) this.sendAll(t, d, reliable);
+    else this.links.get("host")?.send(t, d, reliable);
+  }
+  /** selesai bermain: kembali ke lobi (tamu harus menekan Siap lagi) */
+  backToLobby() {
+    this.inGame = false;
+    this.start = null;
+    this.order = [];
+    if (this.isHost) {
+      this.members = this.members.filter((m) => m.cid === "host" || (m.on && this.links.has(m.cid)));
+      for (const m of this.members) if (m.cid !== "host") m.ready = false;
+      this.broadcastLobby();
+    } else {
+      this.ready = false;
+      this.links.get("host")?.send("ready", { r: false });
+    }
+    this.changed();
+  }
+  /** nama pemain yang koneksinya sedang terputus */
+  lostNames(): string[] {
+    if (this.isHost) return this.members.filter((m) => m.cid !== "host" && this.lostAt.has(m.cid)).map((m) => m.name);
+    return this.lostAt.has("host") ? [this.members[0]?.name || "Tuan rumah"] : [];
+  }
+  private watch() {
+    const now = Date.now();
+    for (const [cid, t] of this.lostAt) {
+      if (now - t < LOST_MS) continue;
+      this.lostAt.delete(cid);
+      if (this.isHost) this.dropGuest(cid);
+      else if (cid === "host" && !this.hostGone) { this.hostGone = true; this.handler?.("gone", { i: 0 }, 0); this.changed(); }
+    }
+  }
   close() {
     if (this.closed) return;
-    try { this.link.send("leave", {}, false); } catch { /* abaikan */ }
+    for (const L of this.links.values()) { try { L.send("leave", {}, false); } catch { /* abaikan */ } }
     this.closed = true;
-    clearInterval(this.helloT);
-    window.setTimeout(() => this.link.close(), 250);
+    this.timers.forEach(clearInterval);
+    const ls = [...this.links.values()];
+    window.setTimeout(() => { ls.forEach((L) => L.close()); this.bus.close(); }, 250);
   }
 }
 
 function clean(o: any): Opp {
   return {
-    name: String(o.name || "?").slice(0, 14), u: String(o.u || "").replace(/[^a-z0-9]/gi, "").slice(0, 16),
-    r: Math.max(0, Math.min(4000, Number(o.r) || 1000)), av: typeof o.av === "string" && o.av.length < 24000 ? o.av : "",
-    set: String(o.set || "oak").replace(/[^a-z0-9_-]/gi, "").slice(0, 16), lv: Math.max(1, Math.min(999, Number(o.lv) || 1)),
+    name: String(o?.name || "?").slice(0, 14), u: String(o?.u || "").replace(/[^a-z0-9]/gi, "").slice(0, 16),
+    r: Math.max(0, Math.min(4000, Number(o?.r) || 1000)), av: typeof o?.av === "string" && o.av.length < 24000 ? o.av : "",
+    set: String(o?.set || "oak").replace(/[^a-z0-9_-]/gi, "").slice(0, 16), lv: Math.max(1, Math.min(999, Number(o?.lv) || 1)),
   };
 }
 
-/** transport uji lokal (dua tab di browser yang sama), aktif hanya bila window.__LOCALNET diset */
+/** transport uji lokal (beberapa tab di browser yang sama), aktif hanya bila window.__LOCALNET diset */
 class LocalLink {
   ch: BroadcastChannel;
+  peer = false;
+  q: unknown[] = [];
   constructor(code: string, public role: Role, public ev: { onMessage: (t: string, d: any) => void; onStatus: (s: { server: boolean; peer: boolean }) => void }) {
     this.ch = new BroadcastChannel("mb-" + code);
-    this.ch.onmessage = (m) => { const o = m.data; if (o.from !== role) { if (o.t === "__hi") { if (!o.ack) this.ch.postMessage({ from: role, t: "__hi", ack: 1 }); ev.onStatus({ server: true, peer: true }); } else ev.onMessage(o.t, o.d); } };
-    setTimeout(() => { ev.onStatus({ server: true, peer: false }); this.ch.postMessage({ from: role, t: "__hi" }); }, 50);
+    this.ch.onmessage = (m) => {
+      const o = m.data; if (o.from === role) return;
+      if (o.t === "__hi") {
+        if (!o.ack) this.ch.postMessage({ from: role, t: "__hi", ack: 1 });
+        if (!this.peer) { this.peer = true; ev.onStatus({ server: true, peer: true }); this.q.splice(0).forEach((x) => this.ch.postMessage(x)); }
+      } else ev.onMessage(o.t, o.d);
+    };
+    setTimeout(() => { if (!this.peer) ev.onStatus({ server: true, peer: false }); this.ch.postMessage({ from: role, t: "__hi" }); }, 50);
   }
-  send(t: string, d?: unknown) { this.ch.postMessage({ from: this.role, t, d: d === undefined ? null : JSON.parse(JSON.stringify(d)) }); }
+  // seperti Link asli: pesan andal ditahan sampai lawan terhubung
+  send(t: string, d?: unknown, reliable = true) {
+    const msg = { from: this.role, t, d: d === undefined ? null : JSON.parse(JSON.stringify(d)) };
+    if (this.peer) this.ch.postMessage(msg); else if (reliable) this.q.push(msg);
+  }
   close() { this.ch.close(); }
 }

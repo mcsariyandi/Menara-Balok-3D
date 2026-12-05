@@ -20,7 +20,7 @@ type Result = { title: string; sub: string; win: boolean | null; coins: number; 
 
 const EMOTES = ["👍", "😅", "😱", "🔥", "👏", "😂", "🙏", "😤"];
 
-export default function Game({ req, session, onExit, onNext, toast }: { req: GameReq; session: Session | null; onExit: () => void; onNext: (r: GameReq) => void; toast: (m: string) => void }) {
+export default function Game({ req, session, onExit, onNext, onLobby, toast }: { req: GameReq; session: Session | null; onExit: () => void; onNext: (r: GameReq) => void; onLobby?: () => void; toast: (m: string) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const match = useRef<Match | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
@@ -29,8 +29,7 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
   const [result, setResult] = useState<Result | null>(null);
   const [emote, setEmote] = useState<{ who: number; e: string; k: number } | null>(null);
   const [emoOpen, setEmoOpen] = useState(false);
-  const [peerOk, setPeerOk] = useState(true);
-  const [again, setAgain] = useState(false);
+  const [lost, setLost] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const level: Level | undefined = req.kind === "career" ? levelById(req.level) : undefined;
   const me = req.kind === "online" ? req.me : 0;
@@ -52,9 +51,9 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
     } else if (req.kind === "daily") {
       cfg = { ...base, mode: "daily", players: [meP], seed: dailySeed(), layers: 18 };
     } else {
-      const s = req.start, host = s.host, guest = s.guest;
-      const mk = (o: typeof host, i: number): Player => i === req.me ? meP : { name: o.name, kind: "remote", av: o.av, u: o.u, rating: o.r };
-      cfg = { ...base, blocks: s.blocks, table: s.table, mode: "online", players: [mk(host, 0), mk(guest, 1)], seed: s.seed, layers: s.layers, timer: s.timer, first: s.first, me: req.me, send: (t, d, r) => session?.send(t, d, r) };
+      const s = req.start;
+      const players = s.players.map((o, i): Player => i === req.me ? meP : { name: o.name, kind: "remote", av: o.av, u: o.u, rating: o.r });
+      cfg = { ...base, blocks: s.blocks, table: s.table, mode: "online", players, seed: s.seed, layers: s.layers, timer: s.timer, first: s.first, me: req.me, send: (t, d, r) => session?.send(t, d, r) };
     }
     setPlayers(cfg.players);
     const m = new Match(c, cfg, setHud);
@@ -63,7 +62,7 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
     m.onEmote = (who, e) => setEmote({ who, e, k: Date.now() });
     m.onOver = (h) => setResult(finish(h, cfg));
     if (session) {
-      session.handler = (t, d) => { if (t === "left") m.peerLeft(); else m.onNet(t, d); };
+      session.handler = (t, d, from) => m.onNet(t, d, from);
     }
     social.setStatus("play", req.kind);
     m.start().then(() => setLoading(false)).catch((e) => { console.error(e); toast("Gagal memuat 3D: " + (e?.message || e)); });
@@ -71,14 +70,10 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
     return () => { m.destroy(); match.current = null; if (session) session.handler = null; social.setStatus("on"); (window as any).__gameBack = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // pantau koneksi lawan
+  // pantau koneksi pemain lain
   useEffect(() => {
     if (!session) return;
-    const iv = window.setInterval(() => {
-      setPeerOk(session.peer || !session.lostAt);
-      if (session.lostAt && Date.now() - session.lostAt > 25000) match.current?.peerLeft();
-    }, 1000);
-    session.onChange = () => { setAgain(session.wantAgain); };
+    const iv = window.setInterval(() => setLost(session.lostNames()), 1000);
     return () => clearInterval(iv);
   }, [session]);
 
@@ -124,9 +119,10 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
       const win = h.loser !== me;
       st.games++; st.pvpGames++;
       if (win) { st.wins++; st.pvpWins++; } else st.losses++;
-      const opp = cfg.players[me === 0 ? 1 : 0];
+      const others = cfg.players.filter((_, i) => i !== me);
+      const opp = cfg.players[h.loser] && h.loser !== me ? cfg.players[h.loser] : others[0];
       let rating: number | undefined;
-      if (req.kind === "online" && req.start.ranked) {
+      if (req.kind === "online" && req.start.ranked && cfg.players.length === 2) {
         const d = elo(profile.rating, opp.rating || 1000, win);
         profile.rating = Math.max(0, profile.rating + d);
         profile.bestRating = Math.max(profile.bestRating, profile.rating);
@@ -135,9 +131,10 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
         social.setRating(profile.rating);
         if (profile.name) postRank(seasonId(), { n: profile.name, r: profile.rating, w: profile.ranked.w, l: profile.ranked.l });
       }
-      const coins = win ? 60 : 15, xp = win ? 80 : 25;
+      const coins = win ? 40 + 20 * (cfg.players.length - 1) : 15, xp = win ? 60 + 20 * (cfg.players.length - 1) : 25;
       const lv = reward(xp, coins);
-      r = { title: win ? "Kamu Menang!" : "Kamu Kalah", sub: win ? (h.reason === "left" ? "Lawan keluar dari pertandingan" : h.reason === "resign" ? `${opp.name} menyerah` : h.reason === "time" ? `${opp.name} kehabisan waktu` : `${opp.name} merobohkan menara`) : reasonTxt, win, coins, xp, rating, levelUp: lv, ach };
+      const who = opp?.name || "Lawan";
+      r = { title: win ? "Kamu Menang!" : "Kamu Kalah", sub: win ? (h.reason === "left" ? (cfg.players.length > 2 ? "Pemain lain keluar dari permainan" : "Lawan keluar dari pertandingan") : h.reason === "resign" ? `${who} menyerah` : h.reason === "time" ? `${who} kehabisan waktu` : `${who} merobohkan menara`) : reasonTxt, win, coins, xp, rating, levelUp: lv, ach };
     }
     save();
     for (const a of checkAch()) ach.push(`${a.name} (+${a.coins})`);
@@ -163,7 +160,7 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
             const active = hud?.turn === i && hud.phase !== "over" && hud.phase !== "collapse";
             const t = active && m?.cfg.timer ? hud!.timeLeft / m.cfg.timer : 0;
             return (
-              <div key={i} className={cn("glass rounded-2xl pl-1 pr-3 py-1 flex items-center gap-2 relative transition", active && "border-honey/70 pulse-ring", players.length > 2 && "pr-2")}>
+              <div key={i} className={cn("glass rounded-2xl pl-1 pr-3 py-1 flex items-center gap-2 relative transition", active && "border-honey/70 pulse-ring", players.length > 2 && "pr-2", hud?.gone.includes(i) && "opacity-40 grayscale")}>
                 <div className="relative">
                   <Avatar av={p.av} size={players.length > 2 ? 28 : 34} />
                   {active && m?.cfg.timer ? (
@@ -187,7 +184,7 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
         </div>
       </div>
 
-      {!peerOk && hud?.phase !== "over" && <div className="fixed top-24 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-2 text-sm text-bad">Koneksi lawan terputus… menunggu</div>}
+      {lost.length > 0 && hud?.phase !== "over" && <div className="fixed top-24 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-2 text-sm text-bad text-center max-w-[90vw]">Koneksi {lost.join(", ")} terputus… menunggu</div>}
 
       {/* petunjuk & meter seret */}
       {hud && hud.phase !== "over" && (
@@ -265,7 +262,7 @@ export default function Game({ req, session, onExit, onNext, toast }: { req: Gam
             <div className="flex flex-col gap-2 mt-5">
               {req.kind === "career" && result.win && nextLevel && <Btn kind="honey" onClick={() => onNext({ kind: "career", level: nextLevel.id })}>Level berikutnya →</Btn>}
               {req.kind === "online" ? (
-                <Btn kind="honey" disabled={!peerOk || again} onClick={() => { session?.again(hud ? hud.loser : 0); setAgain(true); }}>{again ? "Menunggu lawan…" : "Main lagi"}</Btn>
+                req.start.ranked ? null : <Btn kind="honey" disabled={!!session?.hostGone} onClick={() => onLobby?.()}>Kembali ke lobi</Btn>
               ) : (
                 <Btn kind={req.kind === "career" && result.win && nextLevel ? "wood" : "honey"} onClick={() => onNext(req)}>{req.kind === "career" && !result.win ? "Coba lagi" : "Main lagi"}</Btn>
               )}

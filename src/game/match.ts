@@ -21,7 +21,7 @@ export type Reason = "fall" | "time" | "resign" | "left";
 export type Hud = {
   phase: Phase; turn: number; moves: number; timeLeft: number; strain: number; hint: string;
   held: string | null; layers: number; loser: number; reason: Reason | null;
-  myTurn: boolean; slowTurns: number[]; turnTimes: number[]; maxLayers: number; pulled: number[];
+  myTurn: boolean; slowTurns: number[]; turnTimes: number[]; maxLayers: number; pulled: number[]; gone: number[];
 };
 
 type Waiter = { t: number; res: () => void };
@@ -61,6 +61,15 @@ export class Match {
   onToast: ((m: string) => void) | null = null;
   onOver: ((h: Hud) => void) | null = null;
   onEmote: ((from: number, e: string) => void) | null = null;
+  /** pemain online yang keluar/terputus (gilirannya dilewati) */
+  gone = new Set<number>();
+  /** keadaan menara di akhir giliran terakhir (untuk mengambil alih giliran pemain yang terputus) */
+  private lastSnap: number[][] | null = null;
+  private nextAlive(from: number) {
+    const n = this.cfg.players.length;
+    for (let k = 1; k <= n; k++) { const i = (from + k) % n; if (!this.gone.has(i)) return i; }
+    return from;
+  }
 
   constructor(public canvas: HTMLCanvasElement, public cfg: MatchConfig, public onHud: (h: Hud) => void) {
     this.turn = cfg.first ?? 0;
@@ -79,6 +88,7 @@ export class Match {
     const c = this.cfg;
     this.engine = new Engine({ seed: c.seed, layers: c.layers, friction: c.slippery ? 0.36 : 0.5, tilt: c.tilt, rough: c.rough ? 0.12 : 0 });
     this.engine.settle();
+    this.lastSnap = this.engine.snapshot();
     this.maxLayers = c.layers;
     this.view = new View(this.canvas, c.quality);
     this.view.resize();
@@ -216,8 +226,9 @@ export class Match {
     this.turnTimes.push(this.turnTime);
     if (this.turnTime > 20 && this.cur.kind === "human") this.slowTurns[this.turn]++;
     this.maxLayers = Math.max(this.maxLayers, e.topLayer() + 1);
-    const next = this.cfg.players.length > 1 ? (this.turn + 1) % this.cfg.players.length : this.turn;
-    if (this.online) this.cfg.send?.("turn", { k: this.moves, s: e.snapshot(), nx: next, ml: this.maxLayers });
+    const next = this.cfg.players.length > 1 ? this.nextAlive(this.turn) : this.turn;
+    this.lastSnap = e.snapshot();
+    if (this.online) this.cfg.send?.("turn", { k: this.moves, s: this.lastSnap, nx: next, ml: this.maxLayers });
     this.beginTurn(next);
   }
 
@@ -246,25 +257,45 @@ export class Match {
     const me = this.online ? this.cfg.me! : this.turn;
     this.collapse(me, "resign");
   }
-  peerLeft() { if (this.phase !== "over" && this.phase !== "collapse") this.collapse(this.cfg.me === 0 ? 1 : 0, "left"); }
+  /** pemain i keluar / terputus lama */
+  peerLeft(i: number) {
+    if (this.phase === "over" || this.phase === "collapse" || this.gone.has(i) || i === this.cfg.me) return;
+    this.gone.add(i);
+    this.toast(`${this.cfg.players[i]?.name || "Pemain"} keluar dari permainan`);
+    const alive = this.cfg.players.map((_, k) => k).filter((k) => !this.gone.has(k));
+    if (alive.length <= 1) { this.collapse(i, "left"); return; }
+    if (this.turn === i && this.cfg.me === 0 && this.lastSnap) {
+      // tuan rumah mengambil alih: menara dikembalikan ke akhir giliran sebelumnya, giliran diteruskan
+      this.engine.load(this.lastSnap);
+      this.view.remote.clear();
+      this.view.syncFromEngine(this.engine);
+      const next = this.nextAlive(i);
+      this.cfg.send?.("turn", { k: this.moves, s: this.lastSnap, nx: next, ml: this.maxLayers });
+      this.beginTurn(next);
+    }
+    this.emit();
+  }
 
   /* ---------------- pesan online ---------------- */
-  onNet(t: string, d: any) {
+  onNet(t: string, d: any, from = 0) {
     if (!this.engine || !this.online) return;
-    if (t === "st" && !this.authority && d && Array.isArray(d.b)) {
+    if (t === "st" && !this.authority && from === this.turn && d && Array.isArray(d.b)) {
       for (const a of d.b) if (Array.isArray(a) && a.length === 8) this.view.setRemote(a[0], { x: a[1], y: a[2], z: a[3] }, { x: a[4], y: a[5], z: a[6], w: a[7] });
       const h = Number(d.h);
       if (h !== this.view.selected) this.view.select(h >= 0 ? h : -1);
       this.aiState = d.p === "pull" || d.p === "auto" ? "pull" : d.p === "hover" || d.p === "drop" || d.p === "lift" ? "place" : "";
     } else if (t === "turn" && d && Array.isArray(d.s)) {
       if (this.phase === "over" || this.phase === "collapse") return;
+      if (from !== this.turn && !(from === 0 && this.gone.has(this.turn))) return;
       this.engine.load(d.s);
+      this.lastSnap = d.s;
       this.view.remote.clear();
       this.view.syncFromEngine(this.engine);
       this.moves = Number(d.k) || this.moves + 1;
       this.maxLayers = Math.max(this.maxLayers, Number(d.ml) || 0);
       this.turnTimes.push(this.turnTime);
-      this.beginTurn(Number(d.nx) || 0);
+      const nx = Number(d.nx) || 0;
+      this.beginTurn(this.gone.has(nx) ? this.nextAlive(nx) : nx);
     } else if (t === "lose" && d) {
       const w = Number(d.w);
       if (this.phase !== "collapse" && this.phase !== "over") {
@@ -274,8 +305,10 @@ export class Match {
         if (d.r === "fall") audio.vibrate(200);
         this.emit();
       }
+    } else if (t === "gone" && d) {
+      this.peerLeft(Number(d.i));
     } else if (t === "emo" && d && typeof d.e === "string") {
-      this.onEmote?.(this.cfg.me === 0 ? 1 : 0, d.e.slice(0, 8));
+      this.onEmote?.(from, d.e.slice(0, 8));
     }
   }
   /* ---------------- AI ---------------- */
@@ -545,7 +578,7 @@ export class Match {
     return {
       phase: this.phase, turn: this.turn, moves: this.moves, timeLeft: Math.max(0, this.timeLeft), strain: h && h.phase === "pull" ? h.strain : 0,
       hint: this.hint(), held: h ? h.phase : null, layers: e ? e.topLayer() + 1 : 0, loser: this.loser, reason: this.reason,
-      myTurn: this.myTurn, slowTurns: this.slowTurns, turnTimes: this.turnTimes, maxLayers: this.maxLayers, pulled: this.pulled,
+      myTurn: this.myTurn, slowTurns: this.slowTurns, turnTimes: this.turnTimes, maxLayers: this.maxLayers, pulled: this.pulled, gone: [...this.gone],
     };
   }
   private hint() {

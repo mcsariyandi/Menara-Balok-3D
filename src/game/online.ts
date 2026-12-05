@@ -154,8 +154,8 @@ export class Session {
     const members = this.members.map((m) => ({ ...m }));
     for (const [cid, L] of this.links) if (this.members.some((m) => m.cid === cid)) L.send("lobby", { members, max: this.max, inGame: this.inGame });
     this.changed();
-    // main cepat (rating): mulai otomatis begitu lawan siap (sekali saja)
-    if (this.ranked && this.startId === 0 && this.canStart) window.setTimeout(() => { if (this.startId === 0) this.begin(); }, 300);
+    // main cepat (rating): mulai otomatis begitu room penuh & semua siap (sekali saja)
+    if (this.ranked && this.startId === 0 && this.canStart && this.members.length >= this.max) window.setTimeout(() => { if (this.startId === 0) this.begin(); }, 300);
   }
   get canStart() { return this.isHost && !this.inGame && this.members.length >= 2 && this.members.slice(1).every((m) => m.ready && m.on); }
   /** tuan rumah memulai permainan */
@@ -237,8 +237,11 @@ export class Session {
     if (this.isHost) return this.members.filter((m) => m.cid !== "host" && this.lostAt.has(m.cid)).map((m) => m.name);
     return this.lostAt.has("host") ? [this.members[0]?.name || "Tuan rumah"] : [];
   }
+  private created = Date.now();
   private watch() {
     const now = Date.now();
+    // main cepat: kalau ada pemain yang tidak datang dalam 15 dtk, mulai dengan yang sudah ada (minimal 2)
+    if (this.isHost && this.ranked && this.startId === 0 && this.canStart && now - this.created > 15000) this.begin();
     for (const [cid, t] of this.lostAt) {
       if (now - t < LOST_MS) continue;
       this.lostAt.delete(cid);

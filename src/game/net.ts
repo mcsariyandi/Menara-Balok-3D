@@ -232,47 +232,58 @@ export class Link {
 }
 
 /* ---------- Matchmaking: cari lawan acak yang sedang mencari di mode yang sama ---------- */
-export type MatchInfo = { role: Role; code: string; oppName: string; oppRating: number; oppU?: string };
-type MmMsg = { t: "seek" | "offer" | "accept"; i: string; v: number; to?: string; code?: string; name?: string; r?: number; u?: string };
-
+export type MatchInfo = { role: Role; code: string; oppName: string; oppRating: number; oppU?: string; size: number };
+type MmMsg = { t: string; i: string; v: number; name: string; r: number; u: string; to?: string | string[]; code?: string };
+/** Matchmaking Main Cepat untuk 2–4 pemain. Pencari dengan ukuran room sama saling melihat lewat topik
+    yang sama; pencari dengan id terkecil dalam satu kelompok menjadi tuan rumah dan mengirim kode room. */
 export class Matchmaker {
   id = Math.random().toString(36).slice(2, 10);
   conns: MqttWs[];
   topic: string;
   timer = 0;
   seekers = new Map<string, { t: number; name: string; r: number; u: string }>();
-  /** pemain yang kita blokir tidak akan dipasangkan (id perangkat) */
   blocked = new Set<string>();
   me = deviceId();
   t0 = Date.now();
   tried = new Map<string, number>();
-  pending: { to: string; code: string; t: number } | null = null;
+  pending: { to: string[]; code: string; t: number; ok: Set<string> } | null = null;
   done = false;
-  constructor(public mode: string, public name: string, public rating: number, public ev: { onMatch: (m: MatchInfo) => void; onCount?: (n: number, server: boolean) => void }) {
-    this.topic = `${TOPIC}/mm/${mode}`;
-    this.conns = brokerList().map((u) => new MqttWs(u, [this.topic], (_t, p) => this.recv(p), () => this.count()));
+  constructor(public mode: string, public name: string, public rating: number, public ev: { onMatch: (m: MatchInfo) => void; onCount?: (n: number, server: boolean) => void }, public size = 2) {
+    this.topic = `${TOPIC}/mm/${mode}${size}`;
+    if ((window as any).__LOCALNET) {
+      // uji lokal antar-tab
+      const ch = new BroadcastChannel("mbmm-" + this.topic);
+      ch.onmessage = (m) => this.recv(m.data);
+      this.conns = [{ ready: true, publish: (_t: string, p: string) => { ch.postMessage(p); return true; }, close: () => ch.close() } as unknown as MqttWs];
+    } else this.conns = brokerList().map((u) => new MqttWs(u, [this.topic], (_t, p) => this.recv(p), () => this.count()));
     this.timer = window.setInterval(() => this.tick(), 1100);
   }
   private pub(o: Partial<MmMsg>) {
     const s = JSON.stringify({ ...o, i: this.id, v: NET_VERSION, name: this.name, r: this.rating, u: this.me });
     for (const c of this.conns) c.publish(this.topic, s);
   }
-  private count() { this.ev.onCount?.(this.seekers.size, this.conns.some((c) => c.ready)); }
+  private count() { this.ev.onCount?.(this.seekers.size + 1, this.conns.some((c) => c.ready)); }
   private tick() {
     if (this.done) return;
     const now = Date.now();
     this.pub({ t: "seek" });
     for (const [k, v] of this.seekers) if (now - v.t > 4500) this.seekers.delete(k);
-    if (this.pending && now - this.pending.t > 3500) { this.tried.set(this.pending.to, now); this.pending = null; }
+    if (this.pending && now - this.pending.t > 4000) {
+      // sebagian tidak menjawab: kalau sudah ada yang menerima, tetap mulai (room menunggu sisanya sebentar)
+      if (this.pending.ok.size >= 1) { this.finish({ role: "host", code: this.pending.code, oppName: "", oppRating: this.rating, size: this.size }); return; }
+      for (const k of this.pending.to) this.tried.set(k, now);
+      this.pending = null;
+    }
     if (!this.pending) {
-      // pasangan ditentukan id: id lebih kecil menawarkan room (jadi host), id lebih besar menerima (tamu)
-      // peringkat: utamakan lawan dengan rating dekat; jendela melebar seiring lama mencari
+      // hanya pencari dengan id terkecil yang membentuk kelompok; jendela rating melebar seiring waktu
       const win = 150 + ((now - this.t0) / 1000) * 15;
-      const cand = [...this.seekers.entries()].filter(([k, v]) => k > this.id && !this.blocked.has(v.u) && v.u !== this.me && now - (this.tried.get(k) || 0) > 10000 && Math.abs(v.r - this.rating) <= win)
-        .sort((a, b) => Math.abs(a[1].r - this.rating) - Math.abs(b[1].r - this.rating))[0];
-      if (cand) {
-        this.pending = { to: cand[0], code: newRoomCode(), t: now };
-        this.pub({ t: "offer", to: cand[0], code: this.pending.code });
+      const cand = [...this.seekers.entries()]
+        .filter(([k, v]) => k > this.id && !this.blocked.has(v.u) && (v.u !== this.me || (window as any).__LOCALNET) && now - (this.tried.get(k) || 0) > 10000 && Math.abs(v.r - this.rating) <= win)
+        .sort((a, b) => Math.abs(a[1].r - this.rating) - Math.abs(b[1].r - this.rating))
+        .slice(0, this.size - 1);
+      if (cand.length === this.size - 1) {
+        this.pending = { to: cand.map((c) => c[0]), code: newRoomCode(), t: now, ok: new Set() };
+        this.pub({ t: "offer", to: this.pending.to, code: this.pending.code });
       }
     }
     this.count();
@@ -283,14 +294,16 @@ export class Matchmaker {
     if (!m || m.i === this.id || this.done || m.v !== NET_VERSION) return;
     const nm = String(m.name || "").slice(0, 14);
     const rr = Number(m.r) || 1000, uu = String(m.u || "");
-    if (uu && this.blocked.has(uu)) return; // diblokir: abaikan seluruhnya
+    if (uu && this.blocked.has(uu)) return;
+    const toMe = Array.isArray(m.to) ? m.to.includes(this.id) : m.to === this.id;
     if (m.t === "seek") { this.seekers.set(m.i, { t: Date.now(), name: nm, r: rr, u: uu }); this.count(); }
-    else if (m.t === "offer" && m.to === this.id && m.code) {
+    else if (m.t === "offer" && toMe && m.code) {
       const code = m.code, to = m.i;
       for (let k = 0; k < 3; k++) window.setTimeout(() => this.pub({ t: "accept", to, code }), k * 350);
-      this.finish({ role: "guest", code, oppName: nm, oppRating: rr, oppU: uu });
-    } else if (m.t === "accept" && m.to === this.id && this.pending && m.code === this.pending.code) {
-      this.finish({ role: "host", code: m.code, oppName: nm, oppRating: rr, oppU: uu });
+      this.finish({ role: "guest", code, oppName: nm, oppRating: rr, oppU: uu, size: this.size });
+    } else if (m.t === "accept" && toMe && this.pending && m.code === this.pending.code) {
+      this.pending.ok.add(m.i);
+      if (this.pending.ok.size >= this.pending.to.length) this.finish({ role: "host", code: m.code, oppName: nm, oppRating: rr, oppU: uu, size: this.size });
     }
   }
   private finish(r: MatchInfo) {

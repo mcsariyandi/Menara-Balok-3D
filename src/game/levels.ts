@@ -1,3 +1,4 @@
+import { t, aiName } from "../i18n";
 /* Mode Karier: 30 level di 5 tempat. Lawan makin cermat, aturan tambahan makin beragam. */
 export type Mods = {
   layers?: number;      // tinggi menara awal
@@ -9,21 +10,10 @@ export type Mods = {
 };
 export type Level = { id: string; world: number; n: number; opp: string; avatar: string; skill: number; mods: Mods; goal: number; coins: number; note: string };
 
-export const WORLDS = [
-  { name: "Teras Rumah", desc: "Belajar main santai bareng tetangga.", color: "#d9a066" },
-  { name: "Warung Kopi", desc: "Lawan mulai cermat, waktu mulai dibatasi.", color: "#b9773f" },
-  { name: "Kelas Sekolah", desc: "Meja miring dan balok licin.", color: "#7a9e7e" },
-  { name: "Kafe Board Game", desc: "Pemain kafe yang teliti meraba balok.", color: "#6f8fc2" },
-  { name: "Turnamen Kota", desc: "Lawan terbaik, gempa, dan waktu ketat.", color: "#c25f6b" },
-];
+const W_COLORS = ["#d9a066", "#b9773f", "#7a9e7e", "#6f8fc2", "#c25f6b"];
+export const WORLDS = W_COLORS.map((color, i) => ({ color, get name() { return t("w" + i); }, get desc() { return t("wd" + i); } }));
 
-const OPP: [string, string][] = [
-  ["Pak RT", "👨‍🦳"], ["Dimas", "🧒"], ["Bu Sari", "👩"], ["Raka", "🧑"], ["Mbak Lia", "👩‍🦰"], ["Om Joko", "🧔"],
-  ["Bang Ucok", "👨"], ["Teh Euis", "👩‍🦱"], ["Mas Bayu", "🧑‍🦱"], ["Ci Mei", "👩‍🦳"], ["Koh Andi", "👨‍💼"], ["Pak Darto", "👴"],
-  ["Ketua Kelas", "🤓"], ["Rini", "👧"], ["Fajar", "🧑‍🎓"], ["Bu Guru Ani", "👩‍🏫"], ["Pak Satpam", "💂"], ["Kepala Sekolah", "🧑‍💼"],
-  ["Nadia", "👩‍🎨"], ["Kevin", "🧑‍💻"], ["Sinta", "💁‍♀️"], ["Barista Rio", "🧑‍🍳"], ["Opa Han", "🧓"], ["Pemilik Kafe", "🤵"],
-  ["Si Kilat", "⚡"], ["Tangan Dingin", "🧊"], ["Sang Arsitek", "📐"], ["Ratu Menara", "👑"], ["Juara Bertahan", "🏆"], ["Legenda Kota", "🐉"],
-];
+const AV = ["👨‍🦳", "🧒", "👩", "🧑", "👩‍🦰", "🧔", "👨", "👩‍🦱", "🧑‍🦱", "👩‍🦳", "👨‍💼", "👴", "🤓", "👧", "🧑‍🎓", "👩‍🏫", "💂", "🧑‍💼", "👩‍🎨", "🧑‍💻", "💁‍♀️", "🧑‍🍳", "🧓", "🤵", "⚡", "🧊", "📐", "👑", "🏆", "🐉"];
 
 function mods(w: number, n: number): Mods {
   const m: Mods = {};
@@ -39,18 +29,25 @@ export const LEVELS: Level[] = [];
 for (let w = 0; w < 5; w++) for (let n = 1; n <= 6; n++) {
   const i = w * 6 + n - 1;
   const m = mods(w, n);
-  const notes: string[] = [];
-  if (m.layers && m.layers !== 18) notes.push(`Menara ${m.layers} lapis`);
-  if (m.timer) notes.push(`${m.timer} dtk/giliran`);
-  if (m.slippery) notes.push("Balok licin");
-  if (m.rough) notes.push("Balok seret");
-  if (m.tilt) notes.push(`Meja miring ${m.tilt.toFixed(1)}°`);
-  if (m.quake) notes.push("Gempa kecil");
-  LEVELS.push({
-    id: `${w + 1}-${n}`, world: w, n, opp: OPP[i][0], avatar: OPP[i][1],
+  const lv: Level = {
+    id: `${w + 1}-${n}`, world: w, n, opp: "", avatar: AV[i],
     skill: Math.min(0.97, 0.06 + i * 0.032), mods: m,
-    goal: (m.layers || 18) + 2 + Math.floor(w / 2), coins: 40 + i * 8, note: notes.join(" · ") || "Aturan standar",
-  });
+    goal: (m.layers || 18) + 2 + Math.floor(w / 2), coins: 40 + i * 8, note: "",
+  };
+  // nama lawan & catatan aturan dibaca saat ditampilkan (ikut bahasa & nama pemain)
+  Object.defineProperty(lv, "opp", { get: () => aiName(i), enumerable: true });
+  Object.defineProperty(lv, "note", { get: () => levelNote(m), enumerable: true });
+  LEVELS.push(lv);
+}
+function levelNote(m: Mods) {
+  const notes: string[] = [];
+  if (m.layers && m.layers !== 18) notes.push(t("n_layers", { n: m.layers }));
+  if (m.timer) notes.push(t("n_timer", { n: m.timer }));
+  if (m.slippery) notes.push(t("n_slip"));
+  if (m.rough) notes.push(t("n_rough"));
+  if (m.tilt) notes.push(t("n_tilt", { n: m.tilt.toFixed(1) }));
+  if (m.quake) notes.push(t("n_quake"));
+  return notes.join(" · ") || t("n_std");
 }
 export const levelById = (id: string) => LEVELS.find((l) => l.id === id);
 /** level terbuka: level pertama, atau level sebelumnya sudah dimenangkan */

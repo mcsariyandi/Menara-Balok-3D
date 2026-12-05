@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 /* Pengendali pertandingan: giliran, aturan, AI, input sentuh/mouse, kamera, suara, dan sinkron online.
    Online: perangkat pemain yang sedang giliran menjalankan fisika (otoritas) dan menyiarkan pose balok;
    di akhir giliran keadaan menara lengkap dikirim, lalu otoritas pindah ke lawan. */
@@ -58,7 +59,7 @@ export class Match {
   pulled: number[] = [];
   maxLayers = 18;
   destroyed = false;
-  onToast: ((m: string) => void) | null = null;
+  onToast: ((m: string, warn?: boolean) => void) | null = null;
   onOver: ((h: Hud) => void) | null = null;
   onEmote: ((from: number, e: string) => void) | null = null;
   /** pemain online yang keluar/terputus (gilirannya dilewati) */
@@ -172,7 +173,7 @@ export class Match {
       }
       if (this.cfg.quake) {
         this.quakeT -= dt;
-        if (this.quakeT <= 0) { this.quakeT = 7 + Math.random() * 5; e.shake(18 + Math.random() * 10); audio.vibrate(120); this.toast("Gempa kecil!"); }
+        if (this.quakeT <= 0) { this.quakeT = 7 + Math.random() * 5; e.shake(18 + Math.random() * 10); audio.vibrate(120); this.toast(tr("quake"), true); }
       }
       const fell = e.fallen();
       if (fell.length) {
@@ -261,7 +262,7 @@ export class Match {
   peerLeft(i: number) {
     if (this.phase === "over" || this.phase === "collapse" || this.gone.has(i) || i === this.cfg.me) return;
     this.gone.add(i);
-    this.toast(`${this.cfg.players[i]?.name || "Pemain"} keluar dari permainan`);
+    this.toast(tr("playerLeft", { n: this.cfg.players[i]?.name || tr("player") }));
     const alive = this.cfg.players.map((_, k) => k).filter((k) => !this.gone.has(k));
     if (alive.length <= 1) { this.collapse(i, "left"); return; }
     if (this.turn === i && this.cfg.me === 0 && this.lastSnap) {
@@ -555,12 +556,13 @@ export class Match {
     if (!e.canTake(b)) {
       this.view.select(id, true);
       audio.sfx.error();
-      this.toast(b.layer > e.maxTakeLayer() ? "Balok dari lapis teratas tidak boleh diambil" : "Balok ini tidak bisa diambil");
+      this.toast(b.layer > e.maxTakeLayer() ? tr("topForbidden") : tr("cantTake"), true);
       window.setTimeout(() => { if (this.view.selected === id && this.view.selBad) this.view.select(e.held ? e.held.id : -1); }, 700);
       return;
     }
     if (e.held && Math.abs(e.held.offset) > 1.5) {
-      this.toast("Selesaikan dulu balok yang sudah tertarik");
+      this.toast(tr("finishPulled"), true);
+      audio.sfx.error(); audio.vibrate(40);
       return;
     }
     e.grab(id, 14);
@@ -570,7 +572,7 @@ export class Match {
     if (this.cfg.camAssist) this.view.faceAxis(e.held!.axis, b.body.translation().y);
   }
 
-  toast(m: string) { this.toastMsg = m; this.toastT = 2.2; this.onToast?.(m); }
+  toast(m: string, warn = false) { this.toastMsg = m; this.toastT = 2.2; this.onToast?.(m, warn); }
 
   /* ---------------- HUD ---------------- */
   hud(): Hud {
@@ -583,19 +585,19 @@ export class Match {
   }
   private hint() {
     const p = this.cur; if (!p) return "";
-    if (this.phase === "intro" || this.phase === "loading") return "Menyusun menara…";
-    if (this.phase === "settle") return "Menunggu menara diam…";
+    if (this.phase === "intro" || this.phase === "loading") return tr("building");
+    if (this.phase === "settle") return tr("settling");
     if (this.phase === "collapse" || this.phase === "over") return "";
     if (!this.myTurn) {
       const st = this.aiState;
-      return st === "think" ? `${p.name} sedang mengamati menara…` : st === "pull" ? `${p.name} menarik balok…` : st === "place" ? `${p.name} menaruh balok di puncak…` : `Giliran ${p.name}`;
+      return st === "think" ? tr("aiThink", { n: p.name }) : st === "pull" ? tr("aiPull", { n: p.name }) : st === "place" ? tr("aiPlace", { n: p.name }) : tr("turnOf", { n: p.name });
     }
     if (!this.cfg.hints) return "";
     const h = this.engine.held;
-    if (!h) return "Ketuk balok yang ingin kamu ambil";
-    if (h.phase === "pull") return h.strain > 0.7 ? "Balok ini seret! Kembalikan dan coba balok lain" : "Geser jarimu searah balok untuk mendorong atau menarik";
-    if (h.phase === "auto" || h.phase === "lift") return "Balok terangkat…";
-    if (h.phase === "hover") return "Ketuk tempat bercahaya di puncak menara";
+    if (!h) return tr("hTap");
+    if (h.phase === "pull") return h.strain > 0.7 ? tr("hStuck") : tr("hDrag");
+    if (h.phase === "auto" || h.phase === "lift") return tr("hLift");
+    if (h.phase === "hover") return tr("hPlace");
     return "";
   }
   private emit() { if (this.engine) this.onHud(this.hud()); }

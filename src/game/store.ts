@@ -1,10 +1,11 @@
+import { t, setLang, setPlayerName, detectLang, isLang, type Lang } from "../i18n";
 /* Progres pemain di HP: nickname, XP/level, koin, rating, statistik, bintang level, toko, pencapaian, pengaturan. */
 import type { Quality } from "./render";
 
 export const APP = "menarabalok";
 const KEY = APP + ".profile";
 
-export type Settings = { quality: Quality; sfx: number; music: number; musicSrc: "chill" | "lounge" | "acoustic" | "mine"; vibrate: boolean; camAssist: boolean; hints: boolean };
+export type Settings = { quality: Quality; sfx: number; music: number; musicSrc: "chill" | "lounge" | "acoustic" | "mine"; vibrate: boolean; camAssist: boolean; hints: boolean; lang: Lang };
 export type Profile = {
   name: string; since: number; xp: number; coins: number;
   rating: number; ranked: { w: number; l: number }; bestRating: number;
@@ -31,7 +32,7 @@ function fresh(): Profile {
     stats: { games: 0, wins: 0, losses: 0, pulled: 0, placed: 0, bestSolo: 0, aiWins: 0, pvpWins: 0, pvpGames: 0, collapses: 0, maxHeight: 18 },
     stars: {}, owned: { blocks: ["oak"], tables: ["walnut"] }, equip: { blocks: "oak", table: "walnut" }, ach: {},
     daily: { last: "", streak: 0, best: {} }, av: "", bio: "", cc: "",
-    settings: { quality: defQuality(), sfx: 0.9, music: 0.35, musicSrc: "chill", vibrate: true, camAssist: true, hints: true },
+    settings: { quality: defQuality(), sfx: 0.9, music: 0.35, musicSrc: "chill", vibrate: true, camAssist: true, hints: true, lang: detectLang() },
   };
 }
 
@@ -53,9 +54,12 @@ function load(): Profile {
 }
 
 export const profile: Profile = load();
+if (!isLang(profile.settings.lang)) profile.settings.lang = detectLang();
+setLang(profile.settings.lang); setPlayerName(profile.name);
 const subs = new Set<() => void>();
 export function onChange(f: () => void) { subs.add(f); return () => { subs.delete(f); }; }
 export function save() {
+  setLang(profile.settings.lang); setPlayerName(profile.name);
   try { localStorage.setItem(KEY, JSON.stringify(profile)); } catch { /* penuh */ }
   subs.forEach((f) => { try { f(); } catch { /* abaikan */ } });
 }
@@ -78,13 +82,13 @@ export function reward(xp: number, coins: number): number | null {
 }
 
 /* ---- rating (main cepat) ---- */
-export const TIERS = [
-  { name: "Perunggu", min: 0, color: "#c98a55" },
-  { name: "Perak", min: 1100, color: "#c9d1d9" },
-  { name: "Emas", min: 1250, color: "#f2c94c" },
-  { name: "Platinum", min: 1400, color: "#7fd6d0" },
-  { name: "Berlian", min: 1600, color: "#9ab8ff" },
-];
+export const TIERS = ([
+  { min: 0, color: "#c98a55" },
+  { min: 1100, color: "#c9d1d9" },
+  { min: 1250, color: "#f2c94c" },
+  { min: 1400, color: "#7fd6d0" },
+  { min: 1600, color: "#9ab8ff" },
+] as { min: number; color: string; name?: string }[]).map((x, i) => Object.defineProperty(x, "name", { get: () => t("tier" + i), enumerable: true }) as { min: number; color: string; readonly name: string });
 export const tierOf = (r: number) => [...TIERS].reverse().find((t) => r >= t.min)!;
 export function elo(mine: number, opp: number, win: boolean, k = 32) {
   const e = 1 / (1 + Math.pow(10, (opp - mine) / 400));
@@ -113,22 +117,22 @@ export function claimDaily() {
 }
 
 /* ---- pencapaian ---- */
-export const ACHIEVEMENTS = [
-  { id: "first_pull", name: "Tarikan Pertama", desc: "Ambil balok pertamamu", coins: 50 },
-  { id: "first_win", name: "Menang Pertama", desc: "Menangkan satu pertandingan", coins: 100 },
-  { id: "pulls100", name: "Tangan Terampil", desc: "Ambil 100 balok", coins: 200 },
-  { id: "pulls1000", name: "Ahli Bongkar", desc: "Ambil 1.000 balok", coins: 1000 },
-  { id: "tall24", name: "Pencakar Langit", desc: "Menara mencapai 24 lapis", coins: 250 },
-  { id: "tall30", name: "Menara Babel", desc: "Menara mencapai 30 lapis", coins: 600 },
-  { id: "solo20", name: "Fokus Penuh", desc: "Skor 20 di Latihan/Harian", coins: 300 },
-  { id: "pvp1", name: "Duel Pertama", desc: "Menang melawan pemain online", coins: 150 },
-  { id: "pvp10", name: "Penantang", desc: "10 kemenangan online", coins: 500 },
-  { id: "world2", name: "Pelanggan Tetap", desc: "Buka tempat ke-2 di Karier", coins: 150 },
-  { id: "world5", name: "Juara Kota", desc: "Selesaikan semua level Karier", coins: 1500 },
-  { id: "stars60", name: "Bintang Lapangan", desc: "Kumpulkan 60 bintang", coins: 800 },
-  { id: "gold", name: "Kelas Emas", desc: "Capai rating Emas", coins: 500 },
-  { id: "collector", name: "Kolektor", desc: "Miliki 4 set balok", coins: 300 },
-];
+export const ACHIEVEMENTS = ([
+  { id: "first_pull", coins: 50 },
+  { id: "first_win", coins: 100 },
+  { id: "pulls100", coins: 200 },
+  { id: "pulls1000", coins: 1000 },
+  { id: "tall24", coins: 250 },
+  { id: "tall30", coins: 600 },
+  { id: "solo20", coins: 300 },
+  { id: "pvp1", coins: 150 },
+  { id: "pvp10", coins: 500 },
+  { id: "world2", coins: 150 },
+  { id: "world5", coins: 1500 },
+  { id: "stars60", coins: 800 },
+  { id: "gold", coins: 500 },
+  { id: "collector", coins: 300 },
+] as { id: string; coins: number }[]).map((a) => ({ ...a, get name() { return t("ach_" + a.id); }, get desc() { return t("achd_" + a.id); } }));
 /** periksa pencapaian; kembalikan yang baru terbuka */
 export function checkAch(): typeof ACHIEVEMENTS {
   const s = profile.stats, got: typeof ACHIEVEMENTS = [];

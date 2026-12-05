@@ -5,6 +5,7 @@ import { levelById, LEVELS, type Level } from "./game/levels";
 import { social, postRank, seasonId, postDay } from "./game/social";
 import type { Session, StartMsg } from "./game/online";
 import { sfx, audioSettings } from "./game/audio";
+import { t } from "./i18n";
 import { Avatar, Btn, Modal, Stars, Coins, TowerLogo, cn } from "./ui";
 
 export type GameReq =
@@ -20,7 +21,7 @@ type Result = { title: string; sub: string; win: boolean | null; coins: number; 
 
 const EMOTES = ["👍", "😅", "😱", "🔥", "👏", "😂", "🙏", "😤"];
 
-export default function Game({ req, session, onExit, onNext, onLobby, toast }: { req: GameReq; session: Session | null; onExit: () => void; onNext: (r: GameReq) => void; onLobby?: () => void; toast: (m: string) => void }) {
+export default function Game({ req, session, onExit, onNext, onLobby, toast }: { req: GameReq; session: Session | null; onExit: () => void; onNext: (r: GameReq) => void; onLobby?: () => void; toast: (m: string, warn?: boolean) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const match = useRef<Match | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
@@ -37,7 +38,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
   useEffect(() => {
     const c = canvas.current!;
     const set = profile.settings;
-    const meP: Player = { name: profile.name || "Kamu", kind: "human", av: profile.av, u: social.me, rating: profile.rating };
+    const meP: Player = { name: profile.name || t("you"), kind: "human", av: profile.av, u: social.me, rating: profile.rating };
     let cfg: MatchConfig;
     const base = { blocks: profile.equip.blocks, table: profile.equip.table, quality: set.quality, camAssist: set.camAssist, hints: set.hints };
     if (req.kind === "career") {
@@ -58,14 +59,14 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
     setPlayers(cfg.players);
     const m = new Match(c, cfg, setHud);
     match.current = m;
-    m.onToast = (t) => toast(t);
+    m.onToast = (t, w) => toast(t, w);
     m.onEmote = (who, e) => setEmote({ who, e, k: Date.now() });
     m.onOver = (h) => setResult(finish(h, cfg));
     if (session) {
       session.handler = (t, d, from) => m.onNet(t, d, from);
     }
     social.setStatus("play", req.kind);
-    m.start().then(() => setLoading(false)).catch((e) => { console.error(e); toast("Gagal memuat 3D: " + (e?.message || e)); });
+    m.start().then(() => setLoading(false)).catch((e) => { console.error(e); toast(t("load3dFail", { e: e?.message || e })); });
     (window as any).__gameBack = () => { setPaused((p) => !p); return true; };
     return () => { m.destroy(); match.current = null; if (session) session.handler = null; social.setStatus("on"); (window as any).__gameBack = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -85,7 +86,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
     st.maxHeight = Math.max(st.maxHeight, h.maxLayers);
     const lostMe = h.loser === me;
     if (lostMe && h.reason === "fall") st.collapses++;
-    const reasonTxt = h.reason === "time" ? "Waktu habis" : h.reason === "resign" ? "Menyerah" : h.reason === "left" ? "Lawan keluar" : "Menara roboh";
+    const reasonTxt = h.reason === "time" ? t("r_time") : h.reason === "resign" ? t("r_resign") : h.reason === "left" ? t("r_left") : t("r_fall");
     let r: Result;
     if (cfg.mode === "practice" || cfg.mode === "daily") {
       const score = h.moves;
@@ -97,11 +98,11 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
         if (dayBest) { profile.daily.best[k] = score; if (profile.name) postDay(k, profile.name, score); }
       }
       const lv = reward(score * 4 + 5, score * 3);
-      r = { title: `${score} balok`, sub: cfg.mode === "daily" ? (dayBest ? "Rekor harianmu! Skor dikirim ke papan harian." : "Coba lagi untuk skor lebih tinggi") : best ? "Rekor baru!" : `Rekor: ${st.bestSolo}`, win: null, coins: score * 3, xp: score * 4 + 5, levelUp: lv, ach, score, best: best || dayBest };
+      r = { title: t("nBlocks", { n: score }), sub: cfg.mode === "daily" ? (dayBest ? t("dayRecord") : t("tryAgainScore")) : best ? t("newRecord") : t("recordColon", { n: st.bestSolo }), win: null, coins: score * 3, xp: score * 4 + 5, levelUp: lv, ach, score, best: best || dayBest };
     } else if (cfg.mode === "local") {
       st.games++;
       const lv = reward(25, 10);
-      r = { title: `${cfg.players[h.loser]?.name || "?"} merobohkan menara!`, sub: `${reasonTxt} setelah ${h.moves} giliran`, win: null, coins: 10, xp: 25, levelUp: lv, ach };
+      r = { title: t("knockedTower", { n: cfg.players[h.loser]?.name || "?" }), sub: t("afterTurns", { r: reasonTxt, n: h.moves }), win: null, coins: 10, xp: 25, levelUp: lv, ach };
     } else if (cfg.mode === "career") {
       const L = level!;
       const win = h.loser !== 0;
@@ -114,7 +115,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
       const coins = win ? L.coins + (prev === 0 ? L.coins : 0) + (stars > prev ? (stars - prev) * 20 : 0) : 8;
       const xp = win ? 60 + L.world * 15 : 15;
       const lv = reward(xp, coins);
-      r = { title: win ? "Kamu Menang!" : "Kamu Kalah", sub: win ? `${L.opp} ${h.reason === "time" ? "kehabisan waktu" : "merobohkan menara"}` : reasonTxt, win, coins, xp, stars, prevStars: prev, levelUp: lv, ach };
+      r = { title: win ? t("youWin") : t("youLose"), sub: win ? (h.reason === "time" ? t("outOfTime", { n: L.opp }) : t("toppled", { n: L.opp })) : reasonTxt, win, coins, xp, stars, prevStars: prev, levelUp: lv, ach };
     } else {
       const win = h.loser !== me;
       st.games++; st.pvpGames++;
@@ -122,8 +123,11 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
       const others = cfg.players.filter((_, i) => i !== me);
       const opp = cfg.players[h.loser] && h.loser !== me ? cfg.players[h.loser] : others[0];
       let rating: number | undefined;
-      if (req.kind === "online" && req.start.ranked && cfg.players.length === 2) {
-        const d = elo(profile.rating, opp.rating || 1000, win);
+      if (req.kind === "online" && req.start.ranked) {
+        // rating banyak pemain: pemenang menang atas yang merobohkan; yang merobohkan kalah dari tiap pemenang (dirata-rata)
+        const n = cfg.players.length, loserP = cfg.players[h.loser];
+        const d = win ? Math.round(elo(profile.rating, loserP?.rating || 1000, true) / (n - 1))
+          : Math.round(others.reduce((a, o) => a + elo(profile.rating, o.rating || 1000, false), 0) / Math.max(1, n - 1));
         profile.rating = Math.max(0, profile.rating + d);
         profile.bestRating = Math.max(profile.bestRating, profile.rating);
         if (win) profile.ranked.w++; else profile.ranked.l++;
@@ -133,8 +137,8 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
       }
       const coins = win ? 40 + 20 * (cfg.players.length - 1) : 15, xp = win ? 60 + 20 * (cfg.players.length - 1) : 25;
       const lv = reward(xp, coins);
-      const who = opp?.name || "Lawan";
-      r = { title: win ? "Kamu Menang!" : "Kamu Kalah", sub: win ? (h.reason === "left" ? (cfg.players.length > 2 ? "Pemain lain keluar dari permainan" : "Lawan keluar dari pertandingan") : h.reason === "resign" ? `${who} menyerah` : h.reason === "time" ? `${who} kehabisan waktu` : `${who} merobohkan menara`) : reasonTxt, win, coins, xp, rating, levelUp: lv, ach };
+      const who = opp?.name || t("opponent");
+      r = { title: win ? t("youWin") : t("youLose"), sub: win ? (h.reason === "left" ? (cfg.players.length > 2 ? t("othersLeft") : t("oppLeft")) : h.reason === "resign" ? t("resigned", { n: who }) : h.reason === "time" ? t("outOfTime", { n: who }) : t("toppled", { n: who })) : reasonTxt, win, coins, xp, rating, levelUp: lv, ach };
     }
     save();
     for (const a of checkAch()) ach.push(`${a.name} (+${a.coins})`);
@@ -150,7 +154,7 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
   return (
     <div className="fixed inset-0 bg-ink">
       <canvas ref={canvas} className="game" />
-      {loading && <div className="fixed inset-0 grid place-items-center pointer-events-none"><div className="text-mute animate-pulse">Menyusun menara…</div></div>}
+      {loading && <div className="fixed inset-0 grid place-items-center pointer-events-none"><div className="text-mute animate-pulse">{t("building")}</div></div>}
 
       {/* bar atas */}
       <div className="fixed left-0 right-0 top-0 px-3 pt-[max(env(safe-area-inset-top),10px)] flex items-start gap-2 pointer-events-none">
@@ -158,20 +162,20 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
         <div className="flex-1 flex flex-wrap gap-1.5 justify-center">
           {players.map((p, i) => {
             const active = hud?.turn === i && hud.phase !== "over" && hud.phase !== "collapse";
-            const t = active && m?.cfg.timer ? hud!.timeLeft / m.cfg.timer : 0;
+            const tf = active && m?.cfg.timer ? hud!.timeLeft / m.cfg.timer : 0;
             return (
               <div key={i} className={cn("glass rounded-2xl pl-1 pr-3 py-1 flex items-center gap-2 relative transition", active && "border-honey/70 pulse-ring", players.length > 2 && "pr-2", hud?.gone.includes(i) && "opacity-40 grayscale")}>
                 <div className="relative">
                   <Avatar av={p.av} size={players.length > 2 ? 28 : 34} />
                   {active && m?.cfg.timer ? (
                     <svg className="absolute -inset-1" viewBox="0 0 40 40" style={{ width: "calc(100% + 8px)", height: "calc(100% + 8px)" }}>
-                      <circle cx="20" cy="20" r="18" fill="none" stroke={t < 0.25 ? "#f08a7a" : "#f0b45a"} strokeWidth="2.5" strokeDasharray={`${t * 113} 113`} transform="rotate(-90 20 20)" strokeLinecap="round" />
+                      <circle cx="20" cy="20" r="18" fill="none" stroke={tf < 0.25 ? "#f08a7a" : "#f0b45a"} strokeWidth="2.5" strokeDasharray={`${tf * 113} 113`} transform="rotate(-90 20 20)" strokeLinecap="round" />
                     </svg>
                   ) : null}
                 </div>
                 <div className="min-w-0">
                   <div className={cn("text-sm font-semibold truncate max-w-[92px]", active ? "text-honey-hi" : "text-cream/80")}>{p.name}</div>
-                  {active && m?.cfg.timer ? <div className="text-[11px] text-mute">{Math.ceil(hud!.timeLeft)} dtk</div> : players.length === 1 ? <div className="text-[11px] text-mute">Skor {hud?.moves || 0}</div> : null}
+                  {active && m?.cfg.timer ? <div className="text-[11px] text-mute">{t("secs", { n: Math.ceil(hud!.timeLeft) })}</div> : players.length === 1 ? <div className="text-[11px] text-mute">{t("scoreN", { n: hud?.moves || 0 })}</div> : null}
                 </div>
                 {emote && emote.who === i && <div key={emote.k} className="emote absolute -bottom-9 left-1/2 -translate-x-1/2 text-3xl">{emote.e}</div>}
               </div>
@@ -180,32 +184,32 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
         </div>
         <div className="glass rounded-2xl px-2.5 h-11 grid place-items-center text-center leading-none">
           <div className="text-base font-bold text-cream">{hud?.layers || 18}</div>
-          <div className="text-[9px] text-mute uppercase tracking-wider">lapis</div>
+          <div className="text-[9px] text-mute uppercase tracking-wider">{t("layers")}</div>
         </div>
       </div>
 
-      {lost.length > 0 && hud?.phase !== "over" && <div className="fixed top-24 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-2 text-sm text-bad text-center max-w-[90vw]">Koneksi {lost.join(", ")} terputus… menunggu</div>}
+      {lost.length > 0 && hud?.phase !== "over" && <div className="fixed top-24 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-2 text-sm text-bad text-center max-w-[90vw]">{t("lostConn", { n: lost.join(", ") })}</div>}
 
       {/* petunjuk & meter seret */}
       {hud && hud.phase !== "over" && (
         <div className="fixed left-0 right-0 bottom-[calc(env(safe-area-inset-bottom)+84px)] flex flex-col items-center gap-2 pointer-events-none px-6">
           {hud.held === "pull" && hud.myTurn && (
             <div className="glass rounded-full px-3 py-1.5 flex items-center gap-2 w-56">
-              <span className="text-[11px] text-mute w-10">Seret</span>
+              <span className="text-[11px] text-mute w-10">{t("strain")}</span>
               <div className="flex-1 h-2 rounded-full bg-black/40 overflow-hidden">
                 <div className="h-full rounded-full transition-[width] duration-100" style={{ width: `${Math.min(100, hud.strain * 100)}%`, background: hud.strain > 0.7 ? "#f08a7a" : hud.strain > 0.45 ? "#f0c060" : "#8fd3a0" }} />
               </div>
             </div>
           )}
           {hud.hint && <div className={cn("glass rounded-full px-4 py-2 text-sm text-center", hud.myTurn ? "text-cream" : "text-mute")}>{hud.hint}</div>}
-          {hud.phase === "turn" && hud.myTurn && players.length > 1 && req.kind === "local" && <div className="text-xs text-honey-hi">Giliran {cur?.name}</div>}
+          {hud.phase === "turn" && hud.myTurn && players.length > 1 && req.kind === "local" && <div className="text-xs text-honey-hi">{t("turnOf", { n: cur?.name || "" })}</div>}
         </div>
       )}
 
       {/* tombol bawah */}
       <div className="fixed left-0 right-0 bottom-0 px-3 pb-[max(env(safe-area-inset-bottom),12px)] flex items-end justify-between pointer-events-none">
         <div className="flex gap-2 pointer-events-auto">
-          {hud?.held === "pull" && hud.myTurn && <Btn small onClick={() => m?.release()} className="glass !bg-none">↩ Lepas</Btn>}
+          {hud?.held === "pull" && hud.myTurn && <Btn small onClick={() => m?.release()} className="glass !bg-none">{t("release")}</Btn>}
           {req.kind === "online" && (
             <div className="relative">
               <button className="glass rounded-2xl w-12 h-12 text-2xl" onClick={() => { sfx.click(); setEmoOpen((v) => !v); }}>😊</button>
@@ -217,24 +221,24 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
             </div>
           )}
         </div>
-        <button className="glass pointer-events-auto rounded-2xl w-12 h-12 text-xl" title="Atur ulang kamera" onClick={() => { sfx.click(); m?.resetCamera(); }}>🎥</button>
+        <button className="glass pointer-events-auto rounded-2xl w-12 h-12 text-xl" title={t("resetCam")} onClick={() => { sfx.click(); m?.resetCamera(); }}>🎥</button>
       </div>
 
       {paused && !result && (
-        <Modal title="Jeda" onClose={() => setPaused(false)}>
+        <Modal title={t("pause")} onClose={() => setPaused(false)}>
           <div className="flex flex-col gap-2">
-            <Btn kind="honey" onClick={() => setPaused(false)}>Lanjut main</Btn>
-            <Btn onClick={() => { m?.resetCamera(); setPaused(false); }}>Atur ulang kamera</Btn>
+            <Btn kind="honey" onClick={() => setPaused(false)}>{t("resume")}</Btn>
+            <Btn onClick={() => { m?.resetCamera(); setPaused(false); }}>{t("resetCam")}</Btn>
             <div className="text-xs text-mute mt-1 leading-relaxed">
-              Geser layar untuk memutar kamera & naik-turun, cubit untuk zoom, dua jari naik-turun untuk sudut pandang. Ketuk balok untuk memilih, lalu geser searah balok untuk mendorong/menarik.
+              {t("controlsHelp")}
             </div>
-            <button className="text-left text-sm text-mute py-2" onClick={() => { audioSettings.sfx = audioSettings.sfx > 0 ? 0 : 0.9; profile.settings.sfx = audioSettings.sfx; save(); setPaused(false); setTimeout(() => setPaused(true)); }}>Suara: {audioSettings.sfx > 0 ? "Nyala" : "Mati"}</button>
+            <button className="text-left text-sm text-mute py-2" onClick={() => { audioSettings.sfx = audioSettings.sfx > 0 ? 0 : 0.9; profile.settings.sfx = audioSettings.sfx; save(); setPaused(false); setTimeout(() => setPaused(true)); }}>{t("sound", { s: audioSettings.sfx > 0 ? t("on") : t("off") })}</button>
             {req.kind === "online" || req.kind === "career" ? (
-              <Btn kind="danger" onClick={() => { setPaused(false); m?.resign(); }}>Menyerah</Btn>
+              <Btn kind="danger" onClick={() => { setPaused(false); m?.resign(); }}>{t("resign")}</Btn>
             ) : (
-              <Btn kind="danger" onClick={() => { setPaused(false); if (hud && hud.moves > 0 && (req.kind === "practice" || req.kind === "daily")) m?.resign(); else exit(); }}>Akhiri permainan</Btn>
+              <Btn kind="danger" onClick={() => { setPaused(false); if (hud && hud.moves > 0 && (req.kind === "practice" || req.kind === "daily")) m?.resign(); else exit(); }}>{t("endGame")}</Btn>
             )}
-            {req.kind !== "online" && <Btn kind="ghost" onClick={exit}>Keluar ke menu</Btn>}
+            {req.kind !== "online" && <Btn kind="ghost" onClick={exit}>{t("exitMenu")}</Btn>}
           </div>
         </Modal>
       )}
@@ -248,25 +252,25 @@ export default function Game({ req, session, onExit, onNext, onLobby, toast }: {
             {result.stars != null && result.win && level && (
               <div className="mt-3">
                 <Stars n={result.stars} size={30} />
-                <div className="text-[11px] text-mute mt-1 leading-relaxed">⭐ Menang · ⭐ Menara capai {level.goal} lapis · ⭐ Semua giliranmu &lt; 20 dtk</div>
+                <div className="text-[11px] text-mute mt-1 leading-relaxed">{t("starsRule", { g: level.goal })}</div>
               </div>
             )}
             <div className="flex justify-center gap-4 mt-4 text-sm">
               <Coins n={result.coins} />
               <span className="text-ok font-semibold">+{result.xp} XP</span>
-              {result.rating != null && <span className={result.rating >= 0 ? "text-ok font-semibold" : "text-bad font-semibold"}>{result.rating >= 0 ? "+" : ""}{result.rating} rating</span>}
+              {result.rating != null && <span className={result.rating >= 0 ? "text-ok font-semibold" : "text-bad font-semibold"}>{result.rating >= 0 ? "+" : ""}{result.rating} {t("rating")}</span>}
             </div>
-            {result.rating != null && <div className="text-xs text-mute mt-1">Rating {profile.rating} · {tierOf(profile.rating).name}</div>}
-            {result.levelUp && <div className="mt-3 text-honey-hi font-semibold">Naik ke Level {result.levelUp}! +100 🪙</div>}
-            {result.ach.map((a) => <div key={a} className="mt-2 text-sm text-ok">🏅 Pencapaian: {a}</div>)}
+            {result.rating != null && <div className="text-xs text-mute mt-1">{t("ratingTier", { r: profile.rating, t: tierOf(profile.rating).name })}</div>}
+            {result.levelUp && <div className="mt-3 text-honey-hi font-semibold">{t("levelUp", { n: result.levelUp })}</div>}
+            {result.ach.map((a) => <div key={a} className="mt-2 text-sm text-ok">{t("achGot", { a })}</div>)}
             <div className="flex flex-col gap-2 mt-5">
-              {req.kind === "career" && result.win && nextLevel && <Btn kind="honey" onClick={() => onNext({ kind: "career", level: nextLevel.id })}>Level berikutnya →</Btn>}
+              {req.kind === "career" && result.win && nextLevel && <Btn kind="honey" onClick={() => onNext({ kind: "career", level: nextLevel.id })}>{t("nextLevel")}</Btn>}
               {req.kind === "online" ? (
-                req.start.ranked ? null : <Btn kind="honey" disabled={!!session?.hostGone} onClick={() => onLobby?.()}>Kembali ke lobi</Btn>
+                req.start.ranked ? null : <Btn kind="honey" disabled={!!session?.hostGone} onClick={() => onLobby?.()}>{t("backLobby")}</Btn>
               ) : (
-                <Btn kind={req.kind === "career" && result.win && nextLevel ? "wood" : "honey"} onClick={() => onNext(req)}>{req.kind === "career" && !result.win ? "Coba lagi" : "Main lagi"}</Btn>
+                <Btn kind={req.kind === "career" && result.win && nextLevel ? "wood" : "honey"} onClick={() => onNext(req)}>{req.kind === "career" && !result.win ? t("tryAgain") : t("playAgain")}</Btn>
               )}
-              <Btn kind="ghost" onClick={exit}>Menu utama</Btn>
+              <Btn kind="ghost" onClick={exit}>{t("mainMenu")}</Btn>
             </div>
           </div>
         </Modal>

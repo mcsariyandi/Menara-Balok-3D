@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /* Skin balok & meja. Semua varian kayu dibuat dari foto tekstur kayu ek asli (diffuse/normal/roughness 4K
    dari Poly Haven yang sudah diperkecil), lalu diwarnai ulang per piksel supaya serat kayunya tetap nyata.
    Permukaan meja non-kayu (kain felt, marmer, beton) dibuat prosedural lengkap dengan normal map. */
@@ -14,31 +15,34 @@ const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
 const lum = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
 
 export const BLOCK_SETS: BlockSet[] = [
-  { id: "oak", name: "Ek Alami", price: 0, rarity: "Biasa", rough: 1, clearcoat: 0, desc: "Kayu ek berminyak, serat hangat.", tint: (r, g, b) => [r, g, b] },
-  { id: "maple", name: "Maple Pucat", price: 300, rarity: "Biasa", rough: 0.95, clearcoat: 0.05, desc: "Kayu terang, halus, khas set turnamen.",
+  { id: "oak", name: "", price: 0, rarity: "Biasa", rough: 1, clearcoat: 0, desc: "", tint: (r, g, b) => [r, g, b] },
+  { id: "maple", name: "", price: 300, rarity: "Biasa", rough: 0.95, clearcoat: 0.05, desc: "",
     tint: (r, g, b) => { const l = lum(r, g, b); return [255 - (255 - (r * 0.55 + l * 0.45)) * 0.5, 255 - (255 - (g * 0.55 + l * 0.45)) * 0.52, 255 - (255 - (b * 0.6 + l * 0.4)) * 0.6]; } },
-  { id: "cherry", name: "Ceri", price: 500, rarity: "Langka", rough: 0.85, clearcoat: 0.2, desc: "Kemerahan, dipernis tipis.",
+  { id: "cherry", name: "", price: 500, rarity: "Langka", rough: 0.85, clearcoat: 0.2, desc: "",
     tint: (r, g, b) => [Math.pow(r / 255, 1.15) * 255 * 1.02, Math.pow(g / 255, 1.35) * 255 * 0.78, Math.pow(b / 255, 1.4) * 255 * 0.62] },
-  { id: "white", name: "Kayu Putih", price: 600, rarity: "Langka", rough: 0.95, clearcoat: 0, desc: "Whitewash bergaya Skandinavia.",
+  { id: "white", name: "", price: 600, rarity: "Langka", rough: 0.95, clearcoat: 0, desc: "",
     tint: (r, g, b) => { const l = lum(r, g, b); const k = 0.62; return [l * (1 - k) + 236 * k, l * (1 - k) + 232 * k, l * (1 - k) + 224 * k]; } },
-  { id: "walnut", name: "Walnut", price: 800, rarity: "Epik", rough: 0.8, clearcoat: 0.25, desc: "Cokelat tua yang mewah.",
+  { id: "walnut", name: "", price: 800, rarity: "Epik", rough: 0.8, clearcoat: 0.25, desc: "",
     tint: (r, g, b) => { const k = Math.pow(lum(r, g, b) / 150, 1.35); return [112 * k, 80 * k, 60 * k]; } },
-  { id: "rainbow", name: "Pelangi", price: 1200, rarity: "Epik", rough: 0.75, clearcoat: 0.35, desc: "Setiap balok dicat warna berbeda, serat tetap terlihat.",
+  { id: "rainbow", name: "", price: 1200, rarity: "Epik", rough: 0.75, clearcoat: 0.35, desc: "",
     paint: ["#d8443a", "#ef8b2c", "#f0c93a", "#4fae5a", "#2f86c9", "#7b56c2", "#e7e2d6"],
     tint: (r, g, b) => { const l = lum(r, g, b); const k = 0.5; return [l * (1 - k) + 250 * k, l * (1 - k) + 246 * k, l * (1 - k) + 238 * k]; } },
-  { id: "ebony", name: "Eboni Pernis", price: 1500, rarity: "Legendaris", rough: 0.55, clearcoat: 0.8, desc: "Hitam pekat berkilau, serat samar.",
+  { id: "ebony", name: "", price: 1500, rarity: "Legendaris", rough: 0.55, clearcoat: 0.8, desc: "",
     tint: (r, g, b) => { const l = lum(r, g, b) / 255; return [Math.pow(l, 2.4) * 120 + 8, Math.pow(l, 2.4) * 96 + 6, Math.pow(l, 2.4) * 82 + 6]; } },
 ];
 
 export const TABLES: TableSkin[] = [
-  { id: "walnut", name: "Meja Walnut", price: 0, rarity: "Biasa", kind: "wood", rough: 0.72, clearcoat: 0.3, desc: "Papan kayu gelap berpernis.",
+  { id: "walnut", name: "", price: 0, rarity: "Biasa", kind: "wood", rough: 0.72, clearcoat: 0.3, desc: "",
     tint: (r, g, b) => { const k = Math.pow(lum(r, g, b) / 150, 1.5); return [86 * k, 58 * k, 42 * k]; } },
-  { id: "oak", name: "Meja Ek", price: 200, rarity: "Biasa", kind: "wood", rough: 0.8, clearcoat: 0.1, desc: "Papan ek terang.", tint: (r, g, b) => [r * 0.92, g * 0.9, b * 0.88] },
-  { id: "felt", name: "Kain Hijau", price: 400, rarity: "Langka", kind: "felt", rough: 1, clearcoat: 0, desc: "Kain meja permainan." },
-  { id: "concrete", name: "Beton", price: 500, rarity: "Langka", kind: "concrete", rough: 0.9, clearcoat: 0, desc: "Beton halus gaya industrial." },
-  { id: "marble", name: "Marmer Carrara", price: 1000, rarity: "Epik", kind: "marble", rough: 0.25, clearcoat: 0.6, desc: "Marmer putih berurat abu-abu." },
+  { id: "oak", name: "", price: 200, rarity: "Biasa", kind: "wood", rough: 0.8, clearcoat: 0.1, desc: "", tint: (r, g, b) => [r * 0.92, g * 0.9, b * 0.88] },
+  { id: "felt", name: "", price: 400, rarity: "Langka", kind: "felt", rough: 1, clearcoat: 0, desc: "" },
+  { id: "concrete", name: "", price: 500, rarity: "Langka", kind: "concrete", rough: 0.9, clearcoat: 0, desc: "" },
+  { id: "marble", name: "", price: 1000, rarity: "Epik", kind: "marble", rough: 0.25, clearcoat: 0.6, desc: "" },
 ];
 
+// nama & keterangan dibaca saat ditampilkan (ikut bahasa)
+for (const b of BLOCK_SETS) Object.defineProperties(b, { name: { get: () => t("blk_" + b.id) }, desc: { get: () => t("blkd_" + b.id) } });
+for (const b of TABLES) Object.defineProperties(b, { name: { get: () => t("tbl_" + b.id) }, desc: { get: () => t("tbld_" + b.id) } });
 export const blockSetById = (id: string) => BLOCK_SETS.find((s) => s.id === id) || BLOCK_SETS[0];
 export const tableById = (id: string) => TABLES.find((s) => s.id === id) || TABLES[0];
 

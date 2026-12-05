@@ -1,3 +1,4 @@
+import { t as tr } from "../i18n";
 // @ts-nocheck
 /* Musik latar (diadaptasi dari Biliar 3D): 3 lagu santai yang disintesis langsung (bebas hak cipta,
    tanpa file) + lagu milik pemain sendiri dari penyimpanan HP (IndexedDB, tetap ada saat dibuka lagi). */
@@ -24,7 +25,7 @@ async function tx(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReques
 export async function listTracks(): Promise<Track[]> {
   try {
     const all = await tx("readonly", (s) => s.getAll());
-    return (all || []).sort((a, b) => a.t - b.t).map((x) => ({ id: x.id, name: x.name, size: x.size }));
+    return ((all || []) as any[]).sort((a: any, b: any) => a.t - b.t).map((x: any) => ({ id: x.id, name: x.name, size: x.size }));
   } catch { return []; }
 }
 export async function addTracks(files: File[]) {
@@ -192,4 +193,4 @@ const STYLES: Record<string, Style> = {
   },
 };
 
-export const TITLES: Record<string, string> = { chill: "Lo-fi Santai", lounge: "Lounge Jazz", acoustic: "Akustik Kayu", mine: "Laguku" };
+export const TITLES: Record<string, string> = { get chill() { return tr("t_chill"); }, get lounge() { return tr("t_lounge"); }, get acoustic() { return tr("t_acoustic"); }, get mine() { return tr("m_mine"); } };

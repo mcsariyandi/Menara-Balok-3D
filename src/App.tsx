@@ -8,6 +8,7 @@ import { claimNick, newRoomCode, cleanCode, Matchmaker } from "./game/net";
 import { Session, MAX_PLAYERS, type Opp, type StartMsg } from "./game/online";
 import { audioSettings, sfx, unlockAudio, music, setMusicVolume } from "./game/audio";
 import { listTracks, addTracks, removeTrack, TITLES, type Track, type MusicSrc } from "./game/music";
+import { t, LANGS, isLang } from "./i18n";
 import { Avatar, Btn, Modal, Header, Toggle, Seg, Coins, Stars, AsyncImg, TowerLogo, cn, flagOf } from "./ui";
 
 export const VERSION = "1.0.0";
@@ -84,7 +85,7 @@ export default function App() {
   const p = useProfile();
   const [screen, setScreen] = useState<Screen>("home");
   const [game, setGame] = useState<{ req: GameReq; key: number } | null>(null);
-  const [toastMsg, setToast] = useState("");
+  const [toastMsg, setToast] = useState<{ m: string; warn: boolean; k: number } | null>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
   const [daily, setDaily] = useState<{ day: number; coins: number } | null>(null);
   const [webChoice, setWebChoice] = useState(() => {
@@ -98,7 +99,7 @@ export default function App() {
   const toastT = useRef(0);
   const back = useRef<() => boolean>(() => false);
 
-  const toast = (m: string) => { setToast(m); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(""), 2400); };
+  const toast = (m: string, warn = false) => { setToast({ m, warn, k: Date.now() }); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(null), warn ? 2600 : 2400); };
 
   useEffect(() => {
     audioSettings.sfx = profile.settings.sfx; audioSettings.vibrate = profile.settings.vibrate;
@@ -117,7 +118,7 @@ export default function App() {
     (window as any).__onAppResume = () => music.resume();
     if (profile.name) { social.start(profile.name); social.setRating(profile.rating); publishMe(); }
     social.onInvite = (inv) => { if (!social.isBlocked(inv.u)) { setInvite(inv); sfx.turn(); } };
-    social.onInviteReply = (pp, ok, busy) => { if (!ok) toast(busy ? `${pp.n} sedang bermain` : `${pp.n} menolak ajakan`); };
+    social.onInviteReply = (pp, ok, busy) => { if (!ok) toast(busy ? t("isPlaying", { n: pp.n }) : t("declined", { n: pp.n })); };
     const d = checkDaily(); if (d && profile.name) setDaily(d);
     (window as any).__onBack = () => back.current();
     // cek versi APK terbaru
@@ -146,9 +147,9 @@ export default function App() {
   const endGame = () => { setGame(null); session.current = null; publishMe(); };
 
   /** mulai sesi online (dipakai main cepat, room, undangan teman) */
-  const openSession = (code: string, role: "host" | "guest", ranked: boolean) => {
+  const openSession = (code: string, role: "host" | "guest", ranked: boolean, size = 2) => {
     session.current?.close();
-    const s = new Session(code, role, myOpp(), ranked, profile.equip.table, ranked ? 2 : MAX_PLAYERS);
+    const s = new Session(code, role, myOpp(), ranked, profile.equip.table, ranked ? size : MAX_PLAYERS);
     session.current = s;
     (window as any).__session = s;
     (window as any).__openSession = openSession;
@@ -161,7 +162,7 @@ export default function App() {
     setInvite(null);
     openSession(inv.code, "guest", false);
     setScreen("online");
-    toast(`Bergabung ke room ${inv.code}…`);
+    toast(t("joiningRoom", { c: inv.code }));
   };
 
   if (webChoice) return <WebChoice onWeb={(remember) => { if (remember) { try { localStorage.setItem(WEB_CHOICE_KEY, "web"); } catch { /* abaikan */ } } unlockAudio(); goFullscreen(); setWebChoice(false); }} />;
@@ -174,13 +175,13 @@ export default function App() {
         <Game key={game.key} req={game.req} session={session.current} toast={toast} onExit={endGame}
           onLobby={() => { session.current?.backToLobby(); setGame(null); setScreen("online"); publishMe(); }}
           onNext={(r) => { if (r.kind === "daily") r = { kind: "daily" }; setGame({ req: r, key: Date.now() }); }} />
-        {toastMsg && <Toast m={toastMsg} />}
-        {invite && <InvitePop inv={invite} onNo={() => { social.replyInvite(invite, false, true); setInvite(null); }} onYes={() => toast("Selesaikan pertandingan ini dulu")} />}
+        {toastMsg && <Toast key={toastMsg.k} m={toastMsg.m} warn={toastMsg.warn} />}
+        {invite && <InvitePop inv={invite} onNo={() => { social.replyInvite(invite, false, true); setInvite(null); }} onYes={() => toast(t("finishGameFirst"))} />}
       </>
     );
   }
 
-  const nav: [Screen, string, string][] = [["home", "🏠", "Beranda"], ["friends", "👥", "Teman"], ["shop", "🛒", "Toko"], ["profile", "👤", "Profil"]];
+  const nav: [Screen, string, string][] = [["home", "🏠", t("home")], ["friends", "👥", t("friends")], ["shop", "🛒", t("shop")], ["profile", "👤", t("profile")]];
   const main = screen === "home" || screen === "friends" || screen === "shop" || screen === "profile";
 
   return (
@@ -191,7 +192,7 @@ export default function App() {
         {screen === "local" && <LocalSetup back={() => setScreen("home")} play={play} />}
         {screen === "daily" && <Daily back={() => setScreen("home")} play={play} />}
         {screen === "online" && <Online back={() => { session.current?.close(); session.current = null; setScreen("home"); }} session={session} openSession={openSession} toast={toast} />}
-        {screen === "friends" && <Friends toast={toast} invite={(f) => { const code = newRoomCode(); openSession(code, "host", false); social.invite(f, code, "duel"); setScreen("online"); toast(`Ajakan terkirim ke ${f.n}`); }} />}
+        {screen === "friends" && <Friends toast={toast} invite={(f) => { const code = newRoomCode(); openSession(code, "host", false); social.invite(f, code, "duel"); setScreen("online"); toast(t("inviteSentTo", { n: f.n })); }} />}
         {screen === "shop" && <Shop toast={toast} />}
         {screen === "profile" && <ProfileScreen toast={toast} go={setScreen} />}
         {screen === "settings" && <Settings back={() => setScreen("profile")} toast={toast} />}
@@ -205,18 +206,18 @@ export default function App() {
           ))}
         </div>
       )}
-      {toastMsg && <Toast m={toastMsg} />}
+      {toastMsg && <Toast key={toastMsg.k} m={toastMsg.m} warn={toastMsg.warn} />}
       {invite && <InvitePop inv={invite} onNo={() => { social.replyInvite(invite, false); setInvite(null); }} onYes={() => acceptInvite(invite)} />}
       {daily && (
-        <Modal title="Hadiah Harian" onClose={() => setDaily(null)}>
+        <Modal title={t("dailyReward")} onClose={() => setDaily(null)}>
           <div className="grid grid-cols-7 gap-1 mb-4">
             {DAILY_REWARD.map((c, i) => (
               <div key={i} className={cn("rounded-xl py-2 text-center text-[10px]", i + 1 === daily.day ? "btn-honey" : i + 1 < daily.day ? "bg-[#3a2c22] text-mute" : "bg-[#241a13] text-mute")}>
-                <div>H{i + 1}</div><div className="font-bold text-xs">{c}</div>
+                <div>{t("dayN", { n: i + 1 })}</div><div className="font-bold text-xs">{c}</div>
               </div>
             ))}
           </div>
-          <Btn kind="honey" className="w-full" onClick={() => { const d = claimDaily(); if (d) { sfx.coin(); toast(`+${d.coins} koin`); } setDaily(null); }}>Ambil {daily.coins} koin</Btn>
+          <Btn kind="honey" className="w-full" onClick={() => { const d = claimDaily(); if (d) { sfx.coin(); toast(t("plusCoins", { n: d.coins })); } setDaily(null); }}>{t("claimCoins", { n: daily.coins })}</Btn>
         </Modal>
       )}
     </div>
@@ -234,41 +235,48 @@ function WebChoice({ onWeb }: { onWeb: (remember: boolean) => void }) {
       <div className="panel pop w-full max-w-[560px] rounded-3xl p-5 flex flex-col gap-3 max-h-[96dvh] overflow-y-auto scroll">
         <div className="flex flex-col items-center gap-2">
           <TowerLogo size={64} />
-          <div className="title-wood text-[26px]">Mainkan Menara Balok 3D</div>
+          <div className="title-wood text-[26px]">{t("wcTitle")}</div>
         </div>
         <div className="grid gap-3 min-[520px]:grid-cols-2">
           <div className="flex flex-col gap-2 rounded-2xl border border-honey/40 bg-honey/[.07] p-3">
-            <div className="font-display text-[17px] text-cream">📱 Pasang aplikasi Android</div>
-            <p className="flex-1 text-xs leading-snug text-cream/75">{android ? "Layar penuh, lebih lancar, getar, dan dapat pemberitahuan update." : "File APK khusus untuk HP Android. Di perangkat ini, main lewat web saja."}</p>
-            <Btn kind="honey" onClick={() => { window.location.href = APK_URL; setApkStarted(true); }}>⬇️ Download APK</Btn>
-            {apkStarted && <p className="text-[11px] leading-snug text-ok">Setelah unduhan selesai, buka file APK untuk memasang. Jika diminta, izinkan "instal aplikasi tidak dikenal".</p>}
+            <div className="font-display text-[17px] text-cream">📱 {t("wcApp")}</div>
+            <p className="flex-1 text-xs leading-snug text-cream/75">{android ? t("wcAppDesc") : t("wcAppOnly")}</p>
+            <Btn kind="honey" onClick={() => { window.location.href = APK_URL; setApkStarted(true); }}>⬇️ {t("wcApk")}</Btn>
+            {apkStarted && <p className="text-[11px] leading-snug text-ok">{t("wcApkHint")}</p>}
           </div>
           <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/25 p-3">
-            <div className="font-display text-[17px] text-cream">🌐 Main lewat web</div>
-            <p className="flex-1 text-xs leading-snug text-cream/75">Langsung main di browser tanpa memasang apa pun. Progres tersimpan di browser ini.</p>
-            <Btn onClick={() => onWeb(remember)}>▶ Main sekarang</Btn>
-            {canInstall && <Btn kind="ghost" small onClick={prompt}>📲 Pasang ke layar utama</Btn>}
-            {!canInstall && isIOS() && <p className="text-[11px] leading-snug text-ok">📲 Di iPhone: ketuk Bagikan → "Tambah ke Layar Utama".</p>}
+            <div className="font-display text-[17px] text-cream">🌐 {t("wcWeb")}</div>
+            <p className="flex-1 text-xs leading-snug text-cream/75">{t("wcWebDesc")}</p>
+            <Btn onClick={() => onWeb(remember)}>▶ {t("wcPlay")}</Btn>
+            {canInstall && <Btn kind="ghost" small onClick={prompt}>📲 {t("wcInstall")}</Btn>}
+            {!canInstall && isIOS() && <p className="text-[11px] leading-snug text-ok">📲 {t("wcIos")}</p>}
           </div>
         </div>
         <label className="flex items-center justify-center gap-2 text-xs text-cream/70 cursor-pointer">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-4 h-4 accent-[#f0b45a]" />
-          Jangan tanyakan lagi di perangkat ini
+          {t("wcRemember")}
         </label>
       </div>
     </div>
   );
 }
 
-function Toast({ m }: { m: string }) {
+function Toast({ m, warn }: { m: string; warn?: boolean }) {
+  if (warn) return (
+    <div className="fixed left-1/2 -translate-x-1/2 top-[28%] z-[60] pointer-events-none max-w-[88vw] shake">
+      <div className="rounded-2xl px-5 py-3 flex items-center gap-2.5 text-white font-semibold text-[15px] text-center border border-[#ffb38a]/60 shadow-[0_10px_30px_rgba(200,60,20,0.55)] bg-gradient-to-b from-[#ff7a3d] to-[#d4381e]">
+        <span className="text-xl">⚠️</span><span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">{m}</span>
+      </div>
+    </div>
+  );
   return <div className="fixed left-1/2 -translate-x-1/2 top-[max(env(safe-area-inset-top),14px)] mt-14 z-[60] glass rounded-full px-4 py-2 text-sm text-cream fade pointer-events-none max-w-[90vw] text-center">{m}</div>;
 }
 function InvitePop({ inv, onYes, onNo }: { inv: Invite; onYes: () => void; onNo: () => void }) {
   return (
     <div className="fixed left-3 right-3 top-[max(env(safe-area-inset-top),12px)] z-[70] panel rounded-2xl p-3 flex items-center gap-3 pop">
       <span className="text-2xl">✉️</span>
-      <div className="flex-1 min-w-0"><div className="font-semibold truncate">{inv.n} mengajakmu main</div><div className="text-xs text-mute">Room {inv.code}</div></div>
-      <Btn small onClick={onNo}>Tolak</Btn><Btn small kind="honey" onClick={onYes}>Main</Btn>
+      <div className="flex-1 min-w-0"><div className="font-semibold truncate">{t("invTitle", { n: inv.n })}</div><div className="text-xs text-mute">{t("roomCode", { c: inv.code })}</div></div>
+      <Btn small onClick={onNo}>{t("decline")}</Btn><Btn small kind="honey" onClick={onYes}>{t("play")}</Btn>
     </div>
   );
 }
@@ -280,11 +288,11 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [err, setErr] = useState("");
   const go = async () => {
     const name = n.trim().replace(/\s+/g, " ");
-    if (name.length < 3) { setErr("Minimal 3 huruf"); return; }
+    if (name.length < 3) { setErr(t("min3")); return; }
     setBusy(true); setErr("");
     const r = await claimNick(name);
     setBusy(false);
-    if (r === "taken") { setErr("Nickname sudah dipakai pemain lain"); return; }
+    if (r === "taken") { setErr(t("nickTaken")); return; }
     profile.name = name; save();
     onDone();
   };
@@ -292,14 +300,14 @@ function Setup({ onDone }: { onDone: () => void }) {
     <div className="screen items-center justify-center p-6">
       <div className="float mb-3"><TowerLogo size={96} /></div>
       <h1 className="title-wood text-4xl text-center">Menara Balok 3D</h1>
-      <p className="text-mute text-center mt-2 mb-8 max-w-xs">Tarik balok, susun di puncak, jangan sampai menaranya roboh.</p>
+      <p className="text-mute text-center mt-2 mb-8 max-w-xs">{t("tagline")}</p>
       <div className="panel rounded-3xl p-5 w-full max-w-sm">
-        <label className="text-sm text-mute">Pilih nickname</label>
-        <input value={n} maxLength={14} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="misal: muku"
+        <label className="text-sm text-mute">{t("pickNick")}</label>
+        <input value={n} maxLength={14} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder={t("nickPh")}
           className="mt-2 w-full rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-4 py-3 text-lg outline-none focus:border-honey" />
         {err && <div className="text-bad text-sm mt-2">{err}</div>}
-        <Btn kind="honey" className="w-full mt-4" disabled={busy} onClick={go}>{busy ? "Memeriksa…" : "Mulai"}</Btn>
-        <p className="text-[11px] text-mute mt-3">Nickname dipakai untuk mode online & daftar teman. Bisa diganti nanti di Profil.</p>
+        <Btn kind="honey" className="w-full mt-4" disabled={busy} onClick={go}>{busy ? t("checking") : t("start")}</Btn>
+        <p className="text-[11px] text-mute mt-3">{t("nickNote")}</p>
       </div>
     </div>
   );
@@ -329,33 +337,33 @@ function Home({ go, play, update }: { go: (s: Screen) => void; play: (r: GameReq
       {!isApp() && !isStandalone() && canInstall && (
         <div className="mt-3 panel rounded-2xl p-3 flex items-center gap-3">
           <span className="text-xl">📲</span>
-          <p className="flex-1 text-xs text-cream/80 leading-snug">Pasang ke layar utama untuk layar penuh.</p>
-          <Btn small kind="honey" onClick={prompt}>Pasang</Btn>
+          <p className="flex-1 text-xs text-cream/80 leading-snug">{t("installBanner")}</p>
+          <Btn small kind="honey" onClick={prompt}>{t("install")}</Btn>
         </div>
       )}
-      {update && <button onClick={() => openUrl(update.url)} className="mt-3 w-full panel rounded-2xl p-3 text-left text-sm"><b className="text-honey-hi">Versi {update.ver} tersedia.</b> <span className="text-mute">Ketuk untuk unduh APK terbaru.</span></button>}
+      {update && <button onClick={() => openUrl(update.url)} className="mt-3 w-full panel rounded-2xl p-3 text-left text-sm"><b className="text-honey-hi">{t("newVer", { v: update.ver })}</b> <span className="text-mute">{t("tapUpdate")}</span></button>}
 
       <div className="text-center mt-6 mb-5">
         <div className="flex justify-center float"><TowerLogo size={64} /></div>
-        <h1 className="title-wood text-4xl mt-2">Menara Balok</h1>
-        <div className="text-mute text-xs tracking-[0.3em] uppercase mt-1">3D · Kayu Asli</div>
+        <h1 className="title-wood text-4xl mt-2">{t("homeTitle")}</h1>
+        <div className="text-mute text-xs tracking-[0.3em] uppercase mt-1">{t("homeSub")}</div>
       </div>
 
       <button onClick={() => { sfx.click(); go("career"); }} className="w-full panel rounded-3xl p-4 text-left flex items-center gap-4 active:scale-[0.98] transition">
         <div className="w-14 h-14 rounded-2xl btn-honey grid place-items-center text-3xl">🤖</div>
-        <div className="flex-1"><div className="font-display text-xl">Lawan Komputer</div><div className="text-xs text-mute">Karier 30 level · {stars}/90 ⭐ · Berikutnya {nextLevel.id} {nextLevel.opp}</div></div>
+        <div className="flex-1"><div className="font-display text-xl">{t("vsAI")}</div><div className="text-xs text-mute">{t("vsAIsub", { s: stars, id: nextLevel.id, opp: nextLevel.opp })}</div></div>
         <span className="text-mute text-xl">›</span>
       </button>
       <button onClick={() => { sfx.click(); go("online"); }} className="w-full panel rounded-3xl p-4 text-left flex items-center gap-4 mt-3 active:scale-[0.98] transition">
         <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#6f8fc2] to-[#34507e] grid place-items-center text-3xl">🌐</div>
-        <div className="flex-1"><div className="font-display text-xl">Online</div><div className="text-xs text-mute">Main cepat · Room kode · Ajak teman · {tierOf(profile.rating).name} {profile.rating}</div></div>
+        <div className="flex-1"><div className="font-display text-xl">{t("online")}</div><div className="text-xs text-mute">{t("onlineSub", { tier: tierOf(profile.rating).name, r: profile.rating })}</div></div>
         <span className="text-mute text-xl">›</span>
       </button>
       <div className="grid grid-cols-3 gap-3 mt-3">
         {[
-          ["👨‍👩‍👧", "Main Bareng", "1 HP, 2–4 orang", () => go("local")],
-          ["📅", "Harian", "Menara sama sedunia", () => go("daily")],
-          ["🎯", "Latihan", `Rekor ${profile.stats.bestSolo}`, () => play({ kind: "practice" })],
+          ["👨‍👩‍👧", t("local"), t("localSub"), () => go("local")],
+          ["📅", t("daily"), t("dailySub"), () => go("daily")],
+          ["🎯", t("practice"), t("recordN", { n: profile.stats.bestSolo }), () => play({ kind: "practice" })],
         ].map(([i, t, s, f]) => (
           <button key={t as string} onClick={() => { sfx.click(); (f as () => void)(); }} className="panel rounded-2xl p-3 text-center active:scale-[0.97] transition">
             <div className="text-3xl">{i as string}</div><div className="font-semibold text-sm mt-1">{t as string}</div><div className="text-[10px] text-mute">{s as string}</div>
@@ -363,7 +371,7 @@ function Home({ go, play, update }: { go: (s: Screen) => void; play: (r: GameReq
         ))}
       </div>
       <div className="panel rounded-2xl p-4 mt-3 text-xs text-mute leading-relaxed">
-        <b className="text-cream">Cara main:</b> ketuk balok, lalu geser jarimu searah balok untuk mendorong atau menariknya. Balok longgar mudah keluar. Kalau meter "Seret" memerah, balok itu sedang menahan beban, jadi lebih baik coba balok lain. Setelah terangkat, ketuk tempat bercahaya di puncak. Yang membuat menara roboh kalah.
+        <b className="text-cream">{t("howTo")}</b> {t("howToText")}
       </div>
     </div>
   );
@@ -376,7 +384,7 @@ function Career({ back, play }: { back: () => void; play: (r: GameReq) => void }
   const total = Object.values(profile.stars).reduce((a, b) => a + b, 0);
   return (
     <>
-      <Header title="Karier" onBack={back} right={<span className="text-sm text-mute">{total}/90 ⭐</span>} />
+      <Header title={t("career")} onBack={back} right={<span className="text-sm text-mute">{total}/90 ⭐</span>} />
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         {WORLDS.map((w, wi) => {
           const lvls = LEVELS.filter((l) => l.world === wi);
@@ -409,14 +417,14 @@ function Career({ back, play }: { back: () => void; play: (r: GameReq) => void }
           <div className="text-center">
             <div className="text-5xl">{L.avatar}</div>
             <div className="font-display text-2xl mt-1">{L.opp}</div>
-            <div className="text-xs text-mute">Level {L.id} · {WORLDS[L.world].name}</div>
+            <div className="text-xs text-mute">{t("levelX", { id: L.id, w: WORLDS[L.world].name })}</div>
             <div className="flex justify-center gap-1 mt-3">{[0, 1, 2, 3, 4].map((i) => <span key={i} className={cn("w-6 h-1.5 rounded-full", i < Math.ceil(L.skill * 5) ? "bg-honey" : "bg-white/10")} />)}</div>
-            <div className="text-[11px] text-mute mt-1">Kecermatan lawan</div>
+            <div className="text-[11px] text-mute mt-1">{t("oppSkill")}</div>
             <div className="mt-3 text-sm text-cream">{L.note}</div>
-            <div className="mt-3 text-[11px] text-mute">⭐ Menang · ⭐ Menara capai {L.goal} lapis · ⭐ Semua giliranmu &lt; 20 dtk</div>
+            <div className="mt-3 text-[11px] text-mute">{t("starsRule", { g: L.goal })}</div>
             <div className="mt-2"><Stars n={profile.stars[L.id] || 0} size={24} /></div>
-            <div className="mt-2 text-sm">Hadiah <Coins n={L.coins} />{!profile.stars[L.id] && <span className="text-ok"> ×2 menang pertama</span>}</div>
-            <Btn kind="honey" className="w-full mt-4" onClick={() => { setPick(null); play({ kind: "career", level: L.id }); }}>Main</Btn>
+            <div className="mt-2 text-sm">{t("reward")} <Coins n={L.coins} />{!profile.stars[L.id] && <span className="text-ok"> {t("firstWin")}</span>}</div>
+            <Btn kind="honey" className="w-full mt-4" onClick={() => { setPick(null); play({ kind: "career", level: L.id }); }}>{t("play")}</Btn>
           </div>
         </Modal>
       )}
@@ -426,12 +434,12 @@ function Career({ back, play }: { back: () => void; play: (r: GameReq) => void }
 
 /* ================= Main bareng 1 HP ================= */
 function LocalSetup({ back, play }: { back: () => void; play: (r: GameReq) => void }) {
-  const [names, setNames] = useState<string[]>([profile.name, "Pemain 2"]);
+  const [names, setNames] = useState<string[]>([profile.name, t("playerN", { n: 2 })]);
   return (
     <>
-      <Header title="Main Bareng" onBack={back} />
+      <Header title={t("local")} onBack={back} />
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
-        <p className="text-sm text-mute mb-3">Gantian pakai satu HP. Yang merobohkan menara kalah.</p>
+        <p className="text-sm text-mute mb-3">{t("localDesc")}</p>
         {names.map((n, i) => (
           <div key={i} className="panel rounded-2xl p-2 pl-3 mt-2 flex items-center gap-2">
             <span className="text-xl">{["🪵", "🦊", "🐼", "🐯"][i]}</span>
@@ -439,8 +447,8 @@ function LocalSetup({ back, play }: { back: () => void; play: (r: GameReq) => vo
             {i > 1 && <button className="text-mute px-3" onClick={() => setNames(names.filter((_, j) => j !== i))}>✕</button>}
           </div>
         ))}
-        {names.length < 4 && <Btn className="w-full mt-3" onClick={() => setNames([...names, `Pemain ${names.length + 1}`])}>+ Tambah pemain</Btn>}
-        <Btn kind="honey" className="w-full mt-4" onClick={() => play({ kind: "local", names: names.map((n, i) => n.trim() || `Pemain ${i + 1}`) })}>Mulai</Btn>
+        {names.length < 4 && <Btn className="w-full mt-3" onClick={() => setNames([...names, t("playerN", { n: names.length + 1 })])}>{t("addPlayer")}</Btn>}
+        <Btn kind="honey" className="w-full mt-4" onClick={() => play({ kind: "local", names: names.map((n, i) => n.trim() || t("playerN", { n: i + 1 })) })}>{t("start")}</Btn>
       </div>
     </>
   );
@@ -455,16 +463,16 @@ function Daily({ back, play }: { back: () => void; play: (r: GameReq) => void })
   const mine = profile.daily.best[day] || 0;
   return (
     <>
-      <Header title="Tantangan Harian" onBack={back} />
+      <Header title={t("dailyTitle")} onBack={back} />
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         <div className="panel rounded-3xl p-4 text-center">
-          <div className="text-xs text-mute">{day} · Menara #{dailySeed(day) % 10000}</div>
-          <p className="text-sm mt-2">Semua pemain mendapat menara yang sama hari ini. Ambil & susun sebanyak mungkin balok sebelum roboh.</p>
-          <div className="mt-3 text-mute text-sm">Skor terbaikmu hari ini: <b className="text-honey-hi">{mine}</b></div>
-          <Btn kind="honey" className="w-full mt-3" onClick={() => play({ kind: "daily" })}>Main</Btn>
+          <div className="text-xs text-mute">{day} · {t("dailyTower", { n: dailySeed(day) % 10000 })}</div>
+          <p className="text-sm mt-2">{t("dailyDesc")}</p>
+          <div className="mt-3 text-mute text-sm">{t("dailyBest")} <b className="text-honey-hi">{mine}</b></div>
+          <Btn kind="honey" className="w-full mt-3" onClick={() => play({ kind: "daily" })}>{t("play")}</Btn>
         </div>
-        <h3 className="font-display text-lg mt-5 mb-2">Papan Skor Hari Ini</h3>
-        {!list ? <div className="text-mute text-sm">Memuat…</div> : !server ? <div className="text-mute text-sm">Tidak bisa terhubung ke server.</div> : list.length === 0 ? <div className="text-mute text-sm">Belum ada skor. Jadilah yang pertama!</div> :
+        <h3 className="font-display text-lg mt-5 mb-2">{t("dailyBoard")}</h3>
+        {!list ? <div className="text-mute text-sm">{t("loading")}</div> : !server ? <div className="text-mute text-sm">{t("noServer")}</div> : list.length === 0 ? <div className="text-mute text-sm">{t("noScores")}</div> :
           list.map((e, i) => (
             <div key={e.u} className={cn("flex items-center gap-3 py-2 px-3 rounded-xl", e.u === social.me && "bg-honey/10")}>
               <span className="w-6 text-center text-mute">{i < 3 ? ["🥇", "🥈", "🥉"][i] : i + 1}</span>
@@ -477,12 +485,13 @@ function Daily({ back, play }: { back: () => void; play: (r: GameReq) => void })
 }
 
 /* ================= Online ================= */
-function Online({ back, session, openSession, toast }: { back: () => void; session: React.MutableRefObject<Session | null>; openSession: (c: string, r: "host" | "guest", ranked: boolean) => Session; toast: (m: string) => void }) {
+function Online({ back, session, openSession, toast }: { back: () => void; session: React.MutableRefObject<Session | null>; openSession: (c: string, r: "host" | "guest", ranked: boolean, size?: number) => Session; toast: (m: string) => void }) {
   useSocial();
   const [, force] = useState(0);
   const [tab, setTab] = useState<"play" | "rank">("play");
   const [seeking, setSeeking] = useState<{ n: number; server: boolean } | null>(null);
   const [code, setCode] = useState("");
+  const [qsize, setQsize] = useState<"2" | "3" | "4">(() => (localStorage.getItem("menarabalok.qsize") as any) || "2");
   const mm = useRef<Matchmaker | null>(null);
   const [ranks, setRanks] = useState<RankEntry[] | null>(null);
   const s = session.current;
@@ -496,21 +505,24 @@ function Online({ back, session, openSession, toast }: { back: () => void; sessi
   const quick = () => {
     if (mm.current) { mm.current.close(); mm.current = null; setSeeking(null); return; }
     setSeeking({ n: 0, server: false });
-    mm.current = new Matchmaker("duel", profile.name, profile.rating, {
-      onMatch: (m) => { mm.current = null; setSeeking(null); openSession(m.code, m.role, true); toast(`Lawan ditemukan: ${m.oppName}`); },
+    const size = +qsize;
+    try { localStorage.setItem("menarabalok.qsize", qsize); } catch { /* abaikan */ }
+    mm.current = new Matchmaker("q", profile.name, profile.rating, {
+      onMatch: (m) => { mm.current = null; setSeeking(null); (window as any).__mmLast = m; openSession(m.code, m.role, true, m.size); toast(size > 2 ? t("foundN", { n: size }) : t("foundOpp", { n: m.oppName })); },
       onCount: (n, server) => setSeeking({ n, server }),
-    });
+    }, size);
+    (window as any).__mm = mm.current;
   };
   const host = () => { const c = newRoomCode(); openSession(c, "host", false); force((n) => n + 1); };
-  const join = () => { const c = cleanCode(code); if (c.length !== 4) { toast("Kode room 4 karakter"); return; } openSession(c, "guest", false); force((n) => n + 1); };
-  const copy = (t: string) => { try { const b = (window as any).AndroidBridge; if (b?.copy && b.copy(t)) { toast("Kode disalin"); return; } navigator.clipboard?.writeText(t).then(() => toast("Kode disalin")); } catch { /* abaikan */ } };
-  const share = (t: string) => { const b = (window as any).AndroidBridge; const msg = `Main Menara Balok 3D bareng aku! Kode room: ${t}`; if (b?.share) b.share(msg); else if ((navigator as any).share) (navigator as any).share({ text: msg }).catch(() => {}); else copy(t); };
+  const join = () => { const c = cleanCode(code); if (c.length !== 4) { toast(t("code4")); return; } openSession(c, "guest", false); force((n) => n + 1); };
+  const copy = (c: string) => { try { const b = (window as any).AndroidBridge; if (b?.copy && b.copy(c)) { toast(t("copied")); return; } navigator.clipboard?.writeText(c).then(() => toast(t("copied"))); } catch { /* abaikan */ } };
+  const share = (c: string) => { const b = (window as any).AndroidBridge; const msg = t("shareMsg", { c }); if (b?.share) b.share(msg); else if ((navigator as any).share) (navigator as any).share({ text: msg }).catch(() => {}); else copy(c); };
 
   const tier = tierOf(profile.rating);
   return (
     <>
-      <Header title="Online" onBack={back} right={<span className={cn("text-xs", social.server ? "text-ok" : "text-bad")}>● {social.server ? "terhubung" : "offline"}</span>} />
-      <div className="px-4"><Seg value={tab} set={setTab} opts={[["play", "Main"], ["rank", "Peringkat"]]} /></div>
+      <Header title={t("online")} onBack={back} right={<span className={cn("text-xs", social.server ? "text-ok" : "text-bad")}>● {social.server ? t("connected") : t("offline")}</span>} />
+      <div className="px-4"><Seg value={tab} set={setTab} opts={[["play", t("tabPlay")], ["rank", t("tabRank")]]} /></div>
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         {tab === "play" && (s ? (
           <Lobby s={s} copy={copy} share={share} toast={toast} leave={() => { s.close(); session.current = null; force((n) => n + 1); }} />        ) : (
@@ -518,28 +530,32 @@ function Online({ back, session, openSession, toast }: { back: () => void; sessi
             <div className="panel rounded-3xl p-4 mt-4">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl grid place-items-center text-2xl" style={{ background: tier.color + "33", color: tier.color }}>🏅</div>
-                <div className="flex-1"><div className="font-semibold" style={{ color: tier.color }}>{tier.name}</div><div className="text-xs text-mute">Rating {profile.rating} · {profile.ranked.w}M {profile.ranked.l}K</div></div>
+                <div className="flex-1"><div className="font-semibold" style={{ color: tier.color }}>{tier.name}</div><div className="text-xs text-mute">{t("ratingWL", { r: profile.rating, w: profile.ranked.w, l: profile.ranked.l })}</div></div>
               </div>
-              <Btn kind="honey" className="w-full mt-4" onClick={quick}>{seeking ? `Mencari lawan… (${seeking.n} online) · Batal` : "⚡ Main Cepat (rating)"}</Btn>
-              {seeking && !seeking.server && <div className="text-xs text-bad mt-2">Menghubungkan ke server…</div>}
+              <div className="flex items-center gap-2 mt-4">
+                <span className="text-xs text-mute shrink-0">{t("playersCount")}</span>
+                <div className="flex-1"><Seg value={qsize} set={(v) => { if (!seeking) setQsize(v); }} opts={[["2", "2"], ["3", "3"], ["4", "4"]]} /></div>
+              </div>
+              <Btn kind="honey" className="w-full mt-3" onClick={quick}>{seeking ? t("searchingN", { n: qsize, c: seeking.n }) : t("quickN", { n: qsize })}</Btn>
+              {seeking && !seeking.server && <div className="text-xs text-bad mt-2">{t("connectingServer")}</div>}
             </div>
             <div className="panel rounded-3xl p-4 mt-3">
-              <div className="font-display text-lg">Main dengan teman</div>
-              <Btn className="w-full mt-3" onClick={host}>➕ Buat room (dapat kode)</Btn>
+              <div className="font-display text-lg">{t("withFriends")}</div>
+              <Btn className="w-full mt-3" onClick={host}>{t("createRoom")}</Btn>
               <div className="flex gap-2 mt-3">
-                <input value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder="KODE" maxLength={4}
+                <input value={code} onChange={(e) => setCode(cleanCode(e.target.value))} placeholder={t("codePh")} maxLength={4}
                   className="flex-1 min-w-0 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-4 py-3 font-mono text-xl tracking-[0.3em] uppercase outline-none focus:border-honey" />
-                <Btn kind="honey" onClick={join}>Gabung</Btn>
+                <Btn kind="honey" onClick={join}>{t("join")}</Btn>
               </div>
-              <div className="text-[11px] text-mute mt-3">Room untuk 2–4 pemain. Tamu menekan Siap, tuan rumah menekan Mulai. Room teman tidak memengaruhi rating.</div>
+              <div className="text-[11px] text-mute mt-3">{t("roomNote")}</div>
             </div>
           </>
         ))}
         {tab === "rank" && (
           <div className="mt-4">
-            <div className="text-xs text-mute mb-2">Musim {seasonId()} · reset tiap bulan</div>
+            <div className="text-xs text-mute mb-2">{t("season", { s: seasonId() })}</div>
             <div className="flex gap-1 mb-3 flex-wrap">{TIERS.map((t) => <span key={t.name} className="text-[10px] px-2 py-1 rounded-full" style={{ background: t.color + "22", color: t.color }}>{t.name} {t.min}+</span>)}</div>
-            {!ranks ? <div className="text-mute text-sm">Memuat…</div> : ranks.length === 0 ? <div className="text-mute text-sm">Belum ada pemain di musim ini.</div> :
+            {!ranks ? <div className="text-mute text-sm">{t("loading")}</div> : ranks.length === 0 ? <div className="text-mute text-sm">{t("noRank")}</div> :
               ranks.map((e, i) => (
                 <div key={e.u} className={cn("flex items-center gap-3 py-2 px-3 rounded-xl", e.u === social.me && "bg-honey/10")}>
                   <span className="w-6 text-center text-mute">{i < 3 ? ["🥇", "🥈", "🥉"][i] : i + 1}</span>
@@ -562,14 +578,14 @@ function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string)
   useEffect(() => { s.onChange = () => force((n) => n + 1); return () => { if (s.onChange) s.onChange = null; }; }, [s]);
   if (s.full) return (
     <div className="panel rounded-3xl p-5 mt-4 text-center">
-      <div className="text-bad">Room {s.code} sudah penuh atau permainan sudah dimulai.</div>
-      <Btn className="mt-4" onClick={leave}>Kembali</Btn>
+      <div className="text-bad">{t("roomFull", { c: s.code })}</div>
+      <Btn className="mt-4" onClick={leave}>{t("back")}</Btn>
     </div>
   );
   if (s.hostGone) return (
     <div className="panel rounded-3xl p-5 mt-4 text-center">
-      <div className="text-bad">Tuan rumah menutup room.</div>
-      <Btn className="mt-4" onClick={leave}>Kembali</Btn>
+      <div className="text-bad">{t("hostClosed")}</div>
+      <Btn className="mt-4" onClick={leave}>{t("back")}</Btn>
     </div>
   );
   const slots = Array.from({ length: s.max }, (_, i) => s.members[i]);
@@ -581,15 +597,15 @@ function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string)
     <div className="mt-4">
       <div className="panel rounded-3xl p-4">
         <div className="flex items-center justify-between">
-          <div className="text-sm text-mute">{s.ranked ? "Main Cepat" : "Room"}</div>
-          <div className="text-xs text-mute">{s.members.length}/{s.max} pemain</div>
+          <div className="text-sm text-mute">{s.ranked ? t("quickMatch") : t("roomLbl")}</div>
+          <div className="text-xs text-mute">{t("nOfMax", { n: s.members.length, m: s.max })}</div>
         </div>
         {!s.ranked && (
           <div className="flex items-center gap-3 mt-1">
             <button onClick={() => copy(s.code)} className="font-mono text-4xl tracking-[0.28em] text-honey-hi">{s.code}</button>
             <div className="flex-1" />
-            <Btn small onClick={() => copy(s.code)}>Salin</Btn>
-            <Btn small onClick={() => share(s.code)}>Bagikan</Btn>
+            <Btn small onClick={() => copy(s.code)}>{t("copy")}</Btn>
+            <Btn small onClick={() => share(s.code)}>{t("share")}</Btn>
           </div>
         )}
         <div className="mt-3 flex flex-col gap-2">
@@ -597,40 +613,40 @@ function Lobby({ s, copy, share, toast, leave }: { s: Session; copy: (t: string)
             <div key={m.cid} className={cn("flex items-center gap-3 rounded-2xl bg-black/20 px-3 py-2", !m.on && "opacity-50")}>
               <Avatar av={m.av} size={38} />
               <div className="flex-1 min-w-0">
-                <div className="font-semibold truncate">{m.name}{m.cid === s.myCid || (s.isHost && i === 0) ? " (kamu)" : ""}</div>
-                <div className="text-[11px] text-mute">Lv {m.lv}{!m.on ? " · terputus" : ""}</div>
+                <div className="font-semibold truncate">{m.name}{m.cid === s.myCid || (s.isHost && i === 0) ? t("youTag") : ""}</div>
+                <div className="text-[11px] text-mute">Lv {m.lv}{!m.on ? t("lostTag") : ""}</div>
               </div>
-              {i === 0 ? <span className="text-xs text-honey-hi">👑 Tuan rumah</span>
-                : m.ready ? <span className="text-xs text-ok font-semibold">✓ Siap</span>
-                : <span className="text-xs text-mute">Belum siap</span>}
+              {i === 0 ? <span className="text-xs text-honey-hi">{t("host")}</span>
+                : m.ready ? <span className="text-xs text-ok font-semibold">{t("ready")}</span>
+                : <span className="text-xs text-mute">{t("notReady")}</span>}
             </div>
           ) : (
             <div key={"e" + i} className="flex items-center gap-3 rounded-2xl border border-dashed border-white/10 px-3 py-2 text-mute">
               <div className="w-[38px] h-[38px] rounded-full border border-dashed border-white/15 grid place-items-center text-sm">+</div>
-              <div className="text-sm">{connecting && i === 1 ? "Menghubungkan…" : "Menunggu pemain…"}</div>
+              <div className="text-sm">{connecting && i === 1 ? t("connecting") : t("waitingPlayer")}</div>
             </div>
           ))}
         </div>
         {s.isHost ? (
           <>
-            <Btn kind="honey" className="w-full mt-4" disabled={!s.canStart} onClick={() => { if (!s.begin()) toast("Semua pemain harus siap"); }}>
-              {s.members.length < 2 ? "Menunggu pemain lain…" : waitingFor.length ? `Menunggu ${waitingFor.join(", ")} siap…` : `▶ Mulai (${s.members.length} pemain)`}
+            <Btn kind="honey" className="w-full mt-4" disabled={!s.canStart} onClick={() => { if (!s.begin()) toast(t("allReady")); }}>
+              {s.members.length < 2 ? t("waitOthers") : waitingFor.length ? t("waitReady", { n: waitingFor.join(", ") }) : t("startN", { n: s.members.length })}
             </Btn>
-            {!s.ranked && <Btn className="w-full mt-2" disabled={s.members.length >= s.max} onClick={() => setInviteOpen(true)}>✉️ Ajak teman</Btn>}
+            {!s.ranked && <Btn className="w-full mt-2" disabled={s.members.length >= s.max} onClick={() => setInviteOpen(true)}>{t("inviteFriends")}</Btn>}
           </>
         ) : (
-          !s.ranked && <Btn kind={s.ready ? "wood" : "honey"} className="w-full mt-4" disabled={connecting} onClick={() => s.setReady(!s.ready)}>{connecting ? "Menghubungkan ke room…" : s.ready ? "✓ Siap — menunggu tuan rumah mulai (ketuk untuk batal)" : "Siap"}</Btn>
+          !s.ranked && <Btn kind={s.ready ? "wood" : "honey"} className="w-full mt-4" disabled={connecting} onClick={() => s.setReady(!s.ready)}>{connecting ? t("connectingRoom") : s.ready ? t("readyWaiting") : t("readyBtn")}</Btn>
         )}
-        <Btn kind="ghost" className="w-full mt-1" onClick={leave}>Keluar dari room</Btn>
+        <Btn kind="ghost" className="w-full mt-1" onClick={leave}>{t("leaveRoom")}</Btn>
       </div>
       {inviteOpen && (
-        <Modal title="Ajak teman" onClose={() => setInviteOpen(false)}>
-          {friendsOnline.length === 0 ? <div className="text-sm text-mute">Tidak ada teman yang sedang online. Bagikan kode room <b className="text-cream">{s.code}</b> saja.</div> :
+        <Modal title={t("inviteTitle")} onClose={() => setInviteOpen(false)}>
+          {friendsOnline.length === 0 ? <div className="text-sm text-mute">{t("noFriendsOnline", { c: s.code })}</div> :
             friendsOnline.map((f) => (
               <div key={f.u} className="flex items-center gap-2 py-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-ok" />
                 <span className="flex-1 truncate">{f.n}</span>
-                <Btn small kind="honey" onClick={() => { social.invite(f, s.code, "room"); toast(`Ajakan terkirim ke ${f.n}`); }}>Ajak</Btn>
+                <Btn small kind="honey" onClick={() => { social.invite(f, s.code, "room"); toast(t("inviteSentTo", { n: f.n })); }}>{t("invite")}</Btn>
               </div>
             ))}
         </Modal>
@@ -650,37 +666,37 @@ function Friends({ toast, invite }: { toast: (m: string) => void; invite: (p: Pe
   const st = (u: string) => { const p = social.online(u); return p; };
   return (
     <>
-      <Header title="Teman" right={<span className={cn("text-xs", social.server ? "text-ok" : "text-bad")}>● {social.server ? "online" : "offline"}</span>} />
+      <Header title={t("friends")} right={<span className={cn("text-xs", social.server ? "text-ok" : "text-bad")}>● {social.server ? t("onlineCap") : t("offlineCap")}</span>} />
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         <div className="flex gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} placeholder="Cari nickname…" className="flex-1 min-w-0 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-4 py-3 outline-none focus:border-honey" />
-          <Btn onClick={search} disabled={busy}>{busy ? "…" : "Cari"}</Btn>
+          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} placeholder={t("searchPh")} className="flex-1 min-w-0 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-4 py-3 outline-none focus:border-honey" />
+          <Btn onClick={search} disabled={busy}>{busy ? "…" : t("search")}</Btn>
         </div>
         {res && (
           <div className="panel rounded-2xl p-2 mt-3">
-            {res.length === 0 ? <div className="text-sm text-mute p-2">Tidak ditemukan.</div> : res.filter((r) => r.u !== social.me).map((r) => (
+            {res.length === 0 ? <div className="text-sm text-mute p-2">{t("notFound")}</div> : res.filter((r) => r.u !== social.me).map((r) => (
               <div key={r.u} className="flex items-center gap-2 p-2">
                 <span className="flex-1 truncate">{r.n}</span>
-                {social.isFriend(r.u) ? <span className="text-xs text-mute">Teman</span> : social.outReq.some((o) => o.u === r.u) ? <span className="text-xs text-mute">Terkirim</span> :
-                  <Btn small onClick={() => { social.request(r); toast("Permintaan pertemanan terkirim"); }}>+ Tambah</Btn>}
+                {social.isFriend(r.u) ? <span className="text-xs text-mute">{t("friendTag")}</span> : social.outReq.some((o) => o.u === r.u) ? <span className="text-xs text-mute">{t("sent")}</span> :
+                  <Btn small onClick={() => { social.request(r); toast(t("reqSent")); }}>{t("add")}</Btn>}
               </div>
             ))}
           </div>
         )}
         {social.inReq.length > 0 && (
           <>
-            <h3 className="font-display text-lg mt-5 mb-2">Permintaan masuk</h3>
+            <h3 className="font-display text-lg mt-5 mb-2">{t("incoming")}</h3>
             {social.inReq.map((r) => (
               <div key={r.u} className="panel rounded-2xl p-3 mt-2 flex items-center gap-2">
                 <span className="flex-1 truncate">{r.n}</span>
-                <Btn small onClick={() => social.decline(r)}>Tolak</Btn>
-                <Btn small kind="honey" onClick={() => { social.accept(r); toast(`${r.n} sekarang temanmu`); }}>Terima</Btn>
+                <Btn small onClick={() => social.decline(r)}>{t("decline")}</Btn>
+                <Btn small kind="honey" onClick={() => { social.accept(r); toast(t("nowFriend", { n: r.n })); }}>{t("accept")}</Btn>
               </div>
             ))}
           </>
         )}
-        <h3 className="font-display text-lg mt-5 mb-2">Teman ({social.friends.length})</h3>
-        {social.friends.length === 0 && <div className="text-sm text-mute">Belum ada teman. Cari nickname di atas untuk menambah.</div>}
+        <h3 className="font-display text-lg mt-5 mb-2">{t("friendsN", { n: social.friends.length })}</h3>
+        {social.friends.length === 0 && <div className="text-sm text-mute">{t("noFriends")}</div>}
         {[...social.friends].sort((a, b) => (st(b.u) ? 1 : 0) - (st(a.u) ? 1 : 0)).map((f) => {
           const pr = st(f.u), prof = social.profiles.get(f.u);
           return (
@@ -688,9 +704,9 @@ function Friends({ toast, invite }: { toast: (m: string) => void; invite: (p: Pe
               <button onClick={() => setView(f)} className="relative"><Avatar av={prof?.av || ""} size={40} /><span className={cn("absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-[#241a13]", pr?.s === "play" ? "bg-honey" : pr ? "bg-ok" : "bg-[#6b5b4e]")} /></button>
               <button onClick={() => setView(f)} className="flex-1 min-w-0 text-left">
                 <div className="truncate font-semibold">{f.n}</div>
-                <div className="text-[11px] text-mute">{pr?.s === "play" ? "Sedang bermain" : pr ? "Online" : "Offline"}</div>
+                <div className="text-[11px] text-mute">{pr?.s === "play" ? t("playing") : pr ? t("onlineCap") : t("offlineCap")}</div>
               </button>
-              <Btn small kind={pr && pr.s !== "play" ? "honey" : "wood"} disabled={!pr || pr.s === "play"} onClick={() => invite(f)}>Ajak</Btn>
+              <Btn small kind={pr && pr.s !== "play" ? "honey" : "wood"} disabled={!pr || pr.s === "play"} onClick={() => invite(f)}>{t("invite")}</Btn>
             </div>
           );
         })}
@@ -706,7 +722,7 @@ function PlayerCard({ p, onClose, toast, invite }: { p: Person; onClose: () => v
   const pr = social.online(p.u);
   return (
     <Modal onClose={onClose}>
-      {prof === undefined ? <div className="text-mute text-center py-6">Memuat profil…</div> : (
+      {prof === undefined ? <div className="text-mute text-center py-6">{t("loadingProfile")}</div> : (
         <div className="text-center">
           <div className="flex justify-center"><Avatar av={prof?.av || ""} size={76} ring={tierOf(prof?.r || 1000).color} /></div>
           <div className="font-display text-2xl mt-2">{prof?.n || p.n} {flagOf(prof?.cc || "")}</div>
@@ -715,20 +731,20 @@ function PlayerCard({ p, onClose, toast, invite }: { p: Person; onClose: () => v
               <div className="text-xs text-mute">Lv {prof.lv} · <span style={{ color: tierOf(prof.r).color }}>{tierOf(prof.r).name} {prof.r}</span></div>
               {prof.bio && <p className="text-sm mt-2 italic text-cream/80">"{prof.bio}"</p>}
               <div className="grid grid-cols-3 gap-2 mt-4 text-center">
-                {[["Menang online", prof.pw], ["Main", prof.g], ["Balok diambil", prof.pulled], ["Bintang", prof.stars], ["Rekor latihan", prof.best], ["Menara tertinggi", prof.tall]].map(([l, v]) => (
+                {[[t("st_pw"), prof.pw], [t("st_g"), prof.g], [t("st_pulled"), prof.pulled], [t("st_stars"), prof.stars], [t("st_best"), prof.best], [t("st_tall"), prof.tall]].map(([l, v]) => (
                   <div key={l as string} className="bg-black/20 rounded-xl py-2"><div className="font-bold">{v as number}</div><div className="text-[10px] text-mute">{l as string}</div></div>
                 ))}
               </div>
             </>
-          ) : <div className="text-xs text-mute mt-1">Profil belum tersedia.</div>}
+          ) : <div className="text-xs text-mute mt-1">{t("noProfile")}</div>}
           <div className="flex gap-2 mt-4">
             {social.isFriend(p.u) ? (
               <>
-                <Btn className="flex-1" kind="honey" disabled={!pr || pr.s === "play"} onClick={() => { onClose(); invite(p); }}>Ajak main</Btn>
-                <Btn small kind="danger" onClick={() => { social.removeFriend(p.u); toast("Teman dihapus"); onClose(); }}>Hapus</Btn>
+                <Btn className="flex-1" kind="honey" disabled={!pr || pr.s === "play"} onClick={() => { onClose(); invite(p); }}>{t("invitePlay")}</Btn>
+                <Btn small kind="danger" onClick={() => { social.removeFriend(p.u); toast(t("removed")); onClose(); }}>{t("remove")}</Btn>
               </>
-            ) : <Btn className="flex-1" onClick={() => { social.request(p); toast("Permintaan terkirim"); }}>+ Tambah teman</Btn>}
-            <Btn small kind="ghost" onClick={() => { social.block(p); toast("Pemain diblokir"); onClose(); }}>Blokir</Btn>
+            ) : <Btn className="flex-1" onClick={() => { social.request(p); toast(t("reqSent2")); }}>{t("addFriend")}</Btn>}
+            <Btn small kind="ghost" onClick={() => { social.block(p); toast(t("blocked")); onClose(); }}>{t("block")}</Btn>
           </div>
         </div>
       )}
@@ -743,19 +759,19 @@ function Shop({ toast }: { toast: (m: string) => void }) {
   const rarity = { Biasa: "#b8a796", Langka: "#7fd6d0", Epik: "#c39bff", Legendaris: "#f2c94c" } as const;
   const buy = (kind: "blocks" | "tables", id: string, price: number, name: string) => {
     const owned = profile.owned[kind].includes(id);
-    if (owned) { if (kind === "blocks") profile.equip.blocks = id; else profile.equip.table = id; save(); publishMe(); sfx.select(); toast(`${name} dipakai`); return; }
-    if (profile.coins < price) { sfx.error(); toast("Koin belum cukup"); return; }
+    if (owned) { if (kind === "blocks") profile.equip.blocks = id; else profile.equip.table = id; save(); publishMe(); sfx.select(); toast(t("equipped", { n: name })); return; }
+    if (profile.coins < price) { sfx.error(); toast(t("noCoins")); return; }
     profile.coins -= price; profile.owned[kind].push(id);
     if (kind === "blocks") profile.equip.blocks = id; else profile.equip.table = id;
-    save(); publishMe(); sfx.coin(); toast(`${name} dibeli & dipakai`);
+    save(); publishMe(); sfx.coin(); toast(t("bought", { n: name }));
   };
   const items = tab === "blocks" ? BLOCK_SETS : TABLES;
   return (
     <>
-      <Header title="Toko" right={<div className="glass rounded-full px-3 py-1.5"><Coins n={profile.coins} /></div>} />
-      <div className="px-4"><Seg value={tab} set={setTab} opts={[["blocks", "Set Balok"], ["tables", "Meja"]]} /></div>
+      <Header title={t("shop")} right={<div className="glass rounded-full px-3 py-1.5"><Coins n={profile.coins} /></div>} />
+      <div className="px-4"><Seg value={tab} set={setTab} opts={[["blocks", t("sets")], ["tables", t("tables")]]} /></div>
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
-        <p className="text-[11px] text-mute mt-3">Semua varian kayu dibuat dari foto tekstur kayu asli. Yang kamu lihat di sini sama dengan yang tampil saat bermain.</p>
+        <p className="text-[11px] text-mute mt-3">{t("shopNote")}</p>
         <div className="grid grid-cols-2 gap-3 mt-3">
           {items.map((it) => {
             const owned = profile.owned[tab].includes(it.id);
@@ -764,18 +780,18 @@ function Shop({ toast }: { toast: (m: string) => void }) {
               <div key={it.id} className={cn("panel rounded-2xl p-2 flex flex-col", eq && "border-honey/60")}>
                 <AsyncImg make={() => (tab === "blocks" ? previewBlock(it as any) : previewTable(it as any))} className="w-full aspect-[5/2] rounded-xl object-cover" />
                 <div className="px-1 pt-2 flex-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: rarity[it.rarity] }}>{it.rarity}</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: rarity[it.rarity] }}>{t("rar_" + it.rarity)}</div>
                   <div className="font-semibold text-sm">{it.name}</div>
                   <div className="text-[11px] text-mute leading-snug">{it.desc}</div>
                 </div>
                 <Btn small kind={eq ? "wood" : owned ? "wood" : "honey"} disabled={eq} className="mt-2" onClick={() => buy(tab, it.id, it.price, it.name)}>
-                  {eq ? "Dipakai" : owned ? "Pakai" : <Coins n={it.price} className="!text-[#2a1606]" />}
+                  {eq ? t("inUse") : owned ? t("use") : <Coins n={it.price} className="!text-[#2a1606]" />}
                 </Btn>
               </div>
             );
           })}
         </div>
-        <p className="text-[11px] text-mute mt-4">Di mode online, menara memakai set balok & meja milik tuan rumah room.</p>
+        <p className="text-[11px] text-mute mt-4">{t("shopOnlineNote")}</p>
       </div>
     </>
   );
@@ -790,23 +806,23 @@ function ProfileScreen({ toast, go }: { toast: (m: string) => void; go: (s: Scre
   const winRate = s.games ? Math.round((s.wins / Math.max(1, s.wins + s.losses)) * 100) : 0;
   return (
     <>
-      <Header title="Profil" right={<button className="glass rounded-full w-10 h-10" onClick={() => go("settings")}>⚙️</button>} />
+      <Header title={t("profile")} right={<button className="glass rounded-full w-10 h-10" onClick={() => go("settings")}>⚙️</button>} />
       <div className="flex-1 min-h-0 scroll px-4 pb-6">
         <div className="panel rounded-3xl p-5 text-center">
           <div className="flex justify-center"><Avatar av={profile.av} size={86} ring={tier.color} /></div>
           <div className="font-display text-2xl mt-2">{profile.name} {flagOf(profile.cc)}</div>
-          <div className="text-xs text-mute">Level {lv.lv} · <span style={{ color: tier.color }}>{tier.name} {profile.rating}</span></div>
+          <div className="text-xs text-mute">{t("lvl", { n: lv.lv })} · <span style={{ color: tier.color }}>{tier.name} {profile.rating}</span></div>
           <div className="h-1.5 rounded-full bg-black/40 overflow-hidden mt-2 max-w-[200px] mx-auto"><div className="h-full bg-honey" style={{ width: `${(lv.cur / lv.need) * 100}%` }} /></div>
           <div className="text-[10px] text-mute mt-1">{lv.cur}/{lv.need} XP</div>
           {profile.bio && <p className="text-sm mt-3 italic text-cream/80">"{profile.bio}"</p>}
-          <Btn small className="mt-3" onClick={() => setEdit(true)}>✏️ Ubah profil</Btn>
+          <Btn small className="mt-3" onClick={() => setEdit(true)}>{t("editProfile")}</Btn>
         </div>
         <div className="grid grid-cols-3 gap-2 mt-3">
-          {[["Main", s.games], ["Menang", s.wins], ["% Menang", winRate + "%"], ["Online", `${s.pvpWins}/${s.pvpGames}`], ["Balok diambil", s.pulled], ["Menara roboh", s.collapses], ["Rekor latihan", s.bestSolo], ["Tertinggi", s.maxHeight + " lapis"], ["Bintang", Object.values(profile.stars).reduce((a, b) => a + b, 0)]].map(([l, v]) => (
+          {[[t("st_g"), s.games], [t("st_wins"), s.wins], [t("st_rate"), winRate + "%"], [t("st_online"), `${s.pvpWins}/${s.pvpGames}`], [t("st_pulled"), s.pulled], [t("st_coll"), s.collapses], [t("st_best"), s.bestSolo], [t("st_high"), t("layersN", { n: s.maxHeight })], [t("st_stars"), Object.values(profile.stars).reduce((a, b) => a + b, 0)]].map(([l, v]) => (
             <div key={l as string} className="panel rounded-2xl py-3 text-center"><div className="font-bold">{v as any}</div><div className="text-[10px] text-mute">{l as string}</div></div>
           ))}
         </div>
-        <h3 className="font-display text-lg mt-5 mb-2">Pencapaian ({Object.keys(profile.ach).length}/{ACHIEVEMENTS.length})</h3>
+        <h3 className="font-display text-lg mt-5 mb-2">{t("achTitle", { a: Object.keys(profile.ach).length, b: ACHIEVEMENTS.length })}</h3>
         <div className="grid grid-cols-1 gap-2">
           {ACHIEVEMENTS.map((a) => {
             const got = !!profile.ach[a.id];
@@ -845,19 +861,19 @@ function EditProfile({ onClose, toast }: { onClose: () => void; toast: (m: strin
   };
   const saveIt = async () => {
     const n = name.trim().replace(/\s+/g, " ");
-    if (n.length < 3) { toast("Nickname minimal 3 huruf"); return; }
+    if (n.length < 3) { toast(t("nickMin")); return; }
     if (n !== profile.name) {
       setBusy(true);
       const r = await claimNick(n, profile.name);
       setBusy(false);
-      if (r === "taken") { toast("Nickname sudah dipakai"); return; }
+      if (r === "taken") { toast(t("nickTaken2")); return; }
       profile.name = n; social.setName(n);
     }
     profile.bio = bio.slice(0, 140); profile.cc = cc; profile.av = av;
-    save(); publishMe(); toast("Profil disimpan"); onClose();
+    save(); publishMe(); toast(t("saved")); onClose();
   };
   return (
-    <Modal title="Ubah profil" onClose={onClose}>
+    <Modal title={t("editTitle")} onClose={onClose}>
       <div className="flex justify-center"><Avatar av={av} size={72} /></div>
       <div className="grid grid-cols-7 gap-1 mt-3">
         <button onClick={() => setAv("")} className={cn("h-10 rounded-lg grid place-items-center", av === "" ? "bg-honey/30" : "bg-black/20")}><TowerLogo size={26} /></button>
@@ -865,16 +881,16 @@ function EditProfile({ onClose, toast }: { onClose: () => void; toast: (m: strin
         <button onClick={() => file.current?.click()} className="text-xl h-10 rounded-lg bg-black/20">📷</button>
       </div>
       <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && pickPhoto(e.target.files[0])} />
-      <label className="block text-xs text-mute mt-4">Nickname</label>
+      <label className="block text-xs text-mute mt-4">{t("nick")}</label>
       <input value={name} maxLength={14} onChange={(e) => setName(e.target.value)} className="w-full mt-1 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-3 py-2.5 outline-none focus:border-honey" />
-      <label className="block text-xs text-mute mt-3">Bio</label>
+      <label className="block text-xs text-mute mt-3">{t("bio")}</label>
       <textarea value={bio} maxLength={140} rows={2} onChange={(e) => setBio(e.target.value)} className="w-full mt-1 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-3 py-2 outline-none focus:border-honey resize-none" />
-      <label className="block text-xs text-mute mt-3">Negara</label>
+      <label className="block text-xs text-mute mt-3">{t("country")}</label>
       <select value={cc} onChange={(e) => setCc(e.target.value)} className="w-full mt-1 rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-3 py-2.5 outline-none">
         <option value="">—</option>
         {["ID", "MY", "SG", "BN", "PH", "TH", "VN", "JP", "KR", "US", "GB", "AU", "NL", "DE", "SA", "IN"].map((c) => <option key={c} value={c}>{flagOf(c)} {c}</option>)}
       </select>
-      <Btn kind="honey" className="w-full mt-4" disabled={busy} onClick={saveIt}>{busy ? "Memeriksa nickname…" : "Simpan"}</Btn>
+      <Btn kind="honey" className="w-full mt-4" disabled={busy} onClick={saveIt}>{busy ? t("checkingNick") : t("save")}</Btn>
     </Modal>
   );
 }
@@ -920,12 +936,12 @@ function MusicPanel() {
   return (
     <div className="panel rounded-3xl p-4 mt-3">
       <div className="flex items-center justify-between">
-        <div className="text-sm text-mute">Musik</div>
-        <div className="text-xs text-honey-hi truncate max-w-[60%]">{on ? (title ? `♪ ${title}` : st.musicSrc === "mine" && !tracks.length ? "Belum ada lagu" : `♪ ${TITLES[st.musicSrc]}`) : "Mati"}</div>
+        <div className="text-sm text-mute">{t("music")}</div>
+        <div className="text-xs text-honey-hi truncate max-w-[60%]">{on ? (title ? `♪ ${title}` : st.musicSrc === "mine" && !tracks.length ? t("noSongs") : `♪ ${TITLES[st.musicSrc]}`) : t("off")}</div>
       </div>
       <input type="range" min={0} max={1} step={0.05} value={st.music} onChange={(e) => vol(+e.target.value)} className="w-full accent-[#f0b45a] mt-2" />
       <div className="mt-3">
-        <Seg value={st.musicSrc} set={pick} opts={[["chill", "Lo-fi"], ["lounge", "Jazz"], ["acoustic", "Akustik"], ["mine", "Laguku"]]} />
+        <Seg value={st.musicSrc} set={pick} opts={[["chill", t("m_chill")], ["lounge", t("m_lounge")], ["acoustic", t("m_acoustic")], ["mine", t("m_mine")]]} />
       </div>
       {st.musicSrc === "mine" && (
         <div className="mt-3">
@@ -938,8 +954,8 @@ function MusicPanel() {
             </div>
           ))}
           <div className="flex gap-2 mt-2">
-            <Btn small className="flex-1" disabled={busy} onClick={() => file.current?.click()}>{busy ? "Menyimpan…" : "+ Tambah lagu"}</Btn>
-            {tracks.length > 1 && on && <Btn small onClick={() => music.next()}>⏭ Berikutnya</Btn>}
+            <Btn small className="flex-1" disabled={busy} onClick={() => file.current?.click()}>{busy ? t("saving") : t("addSong")}</Btn>
+            {tracks.length > 1 && on && <Btn small onClick={() => music.next()}>{t("nextSong")}</Btn>}
           </div>
           <input ref={file} type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.wav,.flac,.opus" multiple className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </div>
@@ -956,20 +972,27 @@ function Settings({ back, toast }: { back: () => void; toast: (m: string) => voi
   const set = (k: Partial<typeof s>) => { Object.assign(profile.settings, k); audioSettings.sfx = profile.settings.sfx; audioSettings.vibrate = profile.settings.vibrate; save(); };
   return (
     <>
-      <Header title="Pengaturan" onBack={back} />
+      <Header title={t("settings")} onBack={back} />
       <div className="flex-1 min-h-0 scroll px-4 pb-4 flex flex-col">
+        <div className="panel rounded-3xl p-4 mb-3">
+          <div className="text-sm text-mute mb-2">🌐 {t("language")}</div>
+          <select value={s.lang} onChange={(e) => { const l = e.target.value; if (isLang(l)) { set({ lang: l }); sfx.click(); } }}
+            className="w-full rounded-xl bg-[#1a130e] border border-[#ffffff1a] px-3 py-2.5 outline-none focus:border-honey">
+            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}{l.code !== "en" ? ` · ${l.en}` : ""}</option>)}
+          </select>
+        </div>
         <div className="panel rounded-3xl p-4">
-          <div className="text-sm text-mute mb-2">Kualitas grafis</div>
-          <Seg value={s.quality} set={(q) => { set({ quality: q }); toast("Berlaku di permainan berikutnya"); }} opts={[["low", "Hemat"], ["med", "Sedang"], ["high", "Tinggi"]]} />
-          <div className="text-[11px] text-mute mt-2">Tinggi: tekstur 2K & bayangan tajam. Hemat: untuk HP lama / baterai.</div>
+          <div className="text-sm text-mute mb-2">{t("quality")}</div>
+          <Seg value={s.quality} set={(q) => { set({ quality: q }); toast(t("nextGame")); }} opts={[["low", t("q_low")], ["med", t("q_med")], ["high", t("q_high")]]} />
+          <div className="text-[11px] text-mute mt-2">{t("qualityNote")}</div>
         </div>
         <MusicPanel />
         <div className="panel rounded-3xl p-4 mt-3">
-          <div className="text-sm text-mute">Volume efek suara</div>
+          <div className="text-sm text-mute">{t("sfxVol")}</div>
           <input type="range" min={0} max={1} step={0.05} value={s.sfx} onChange={(e) => set({ sfx: +e.target.value })} className="w-full accent-[#f0b45a] mt-2" />
-          <Toggle on={s.vibrate} set={(v) => set({ vibrate: v })} label="Getar" sub="Getaran saat memilih balok & menara roboh" />
-          <Toggle on={s.camAssist} set={(v) => set({ camAssist: v })} label="Kamera bantu" sub="Kamera otomatis menghadap sisi balok yang dipilih" />
-          <Toggle on={s.hints} set={(v) => set({ hints: v })} label="Petunjuk" sub="Tampilkan petunjuk di bawah layar" />
+          <Toggle on={s.vibrate} set={(v) => set({ vibrate: v })} label={t("vibrate")} sub={t("vibrateSub")} />
+          <Toggle on={s.camAssist} set={(v) => set({ camAssist: v })} label={t("camAssist")} sub={t("camAssistSub")} />
+          <Toggle on={s.hints} set={(v) => set({ hints: v })} label={t("hints")} sub={t("hintsSub")} />
         </div>
         <div className="mt-auto pt-8 text-center text-xs text-mute/70 tracking-wide">Menara Balok 3D · v{ver}</div>
       </div>

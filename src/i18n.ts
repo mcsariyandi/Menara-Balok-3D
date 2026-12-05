@@ -85,6 +85,8 @@ const idDict = {
   nickMin: "Nickname minimal 3 huruf", nickTaken2: "Nickname sudah dipakai", saved: "Profil disimpan", editTitle: "Ubah profil",
   nick: "Nickname", bio: "Bio", country: "Negara", checkingNick: "Memeriksa nickname…", save: "Simpan",
   music: "Musik", noSongs: "Belum ada lagu", off: "Mati", on: "Nyala", m_chill: "Lo-fi", m_lounge: "Jazz", m_acoustic: "Akustik", m_mine: "Laguku",
+  mShuffle: "Acak", mRepeatAll: "Ulangi semua", mRepeatOne: "Ulangi lagu ini", mRepeatOff: "Tanpa ulang", mPrev: "Sebelumnya", mNext: "Berikutnya", mPlay: "Putar", mPause: "Jeda",
+  songsN: "{n} lagu", tapToPlay: "ketuk judul untuk memutar",
   saving: "Menyimpan…", addSong: "+ Tambah lagu", nextSong: "⏭ Berikutnya", t_chill: "Lo-fi Santai", t_lounge: "Lounge Jazz", t_acoustic: "Akustik Kayu",
   language: "Bahasa", quality: "Kualitas grafis", nextGame: "Berlaku di permainan berikutnya", q_low: "Hemat", q_med: "Sedang", q_high: "Tinggi",
   qualityNote: "Tinggi: tekstur 2K & bayangan tajam. Hemat: untuk HP lama / baterai.", sfxVol: "Volume efek suara",

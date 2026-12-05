@@ -96,6 +96,7 @@
   "chatWait": "Chat-Verschlüsselung wird vorbereitet, gleich nochmal versuchen", "chatEmpty": "Noch keine Nachrichten. Sag Hallo!", "chatMute": "Chat stummschalten", "chatUnmute": "Chat einschalten",
   "chatMuted": "Chat der anderen ist stummgeschaltet", "chatQ1": "Hallo! 👋", "chatQ2": "Viel Glück!", "chatQ3": "Knapp! 😱",
   "chatQ4": "Schöner Zug!", "chatQ5": "Ganz ruhig… 🤞", "chatQ6": "GG! Nochmal?",
+  "mShuffle": "Zufällig", "mRepeatAll": "Alle wiederholen", "mRepeatOne": "Diesen Song wiederholen", "mRepeatOff": "Nicht wiederholen", "mPrev": "Zurück", "mNext": "Weiter", "mPlay": "Abspielen", "mPause": "Pause", "songsN": "{n} Songs", "tapToPlay": "Titel antippen zum Abspielen",
   "opp": ["Herr Müller", "Kleiner Max", "Frau Schmidt", "Lukas", "Tante Gabi", "Opa Heinz", "Dicker Karl", "Lena", "Jonas", "Oma Hilde", "Barista Felix", "Herr Becker",
     "Klassensprecher", "Hannah", "Paul", "Frau Weber", "Hausmeister Klaus", "Der Direktor", "Mia", "Kevin", "Laura", "Koch Stefan", "Opa Fritz", "Café-Besitzer",
     "Der Blitz", "Eishand", "Der Architekt", "Turmkönigin", "Titelverteidiger", "Stadtlegende"],

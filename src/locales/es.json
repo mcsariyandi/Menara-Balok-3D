@@ -96,6 +96,7 @@
   "chatWait": "Preparando el cifrado del chat, inténtalo en un momento", "chatEmpty": "Aún no hay mensajes. ¡Saluda!", "chatMute": "Silenciar chat", "chatUnmute": "Activar chat",
   "chatMuted": "El chat de los demás está silenciado", "chatQ1": "¡Hola! 👋", "chatQ2": "¡Suerte!", "chatQ3": "¡Por poco! 😱",
   "chatQ4": "¡Buen tirón!", "chatQ5": "Con calma… 🤞", "chatQ6": "¡GG! ¿Otra?",
+  "mShuffle": "Aleatorio", "mRepeatAll": "Repetir todo", "mRepeatOne": "Repetir esta canción", "mRepeatOff": "Sin repetir", "mPrev": "Anterior", "mNext": "Siguiente", "mPlay": "Reproducir", "mPause": "Pausa", "songsN": "{n} canciones", "tapToPlay": "toca un título para reproducir",
   "opp": ["Don Pepe", "Pablito", "Doña Carmen", "Javi", "Tía Lola", "Abuelo Paco", "Manolo", "Lucía", "Dani", "Rocío", "Barista Toño", "Don Ramón",
     "Delegado de clase", "Sofía", "Hugo", "Profe Marta", "Conserje Julián", "El director", "Valeria", "Adrián", "Carla", "Chef Nacho", "Abuelo Ernesto", "Dueño del café",
     "El Rayo", "Manos de Hielo", "El Arquitecto", "Reina de la Torre", "Campeón Vigente", "Leyenda de la Ciudad"],

@@ -77,7 +77,7 @@ export class Match {
   async start() {
     await initPhysics();
     const c = this.cfg;
-    this.engine = new Engine({ seed: c.seed, layers: c.layers, friction: c.slippery ? 0.36 : 0.5, tilt: c.tilt, rough: c.rough ? 0.2 : 0 });
+    this.engine = new Engine({ seed: c.seed, layers: c.layers, friction: c.slippery ? 0.36 : 0.5, tilt: c.tilt, rough: c.rough ? 0.12 : 0 });
     this.engine.settle();
     this.maxLayers = c.layers;
     this.view = new View(this.canvas, c.quality);
@@ -165,7 +165,10 @@ export class Match {
         if (this.quakeT <= 0) { this.quakeT = 7 + Math.random() * 5; e.shake(18 + Math.random() * 10); audio.vibrate(120); this.toast("Gempa kecil!"); }
       }
       const fell = e.fallen();
-      if (fell.length) { this.collapse(this.turn, "fall"); return; }
+      if (fell.length) {
+        this.logAI("JATUH: " + fell.map((b) => { const t = b.body.translation(); return `L${b.layer}s${b.slot} y${t.y.toFixed(2)}/ref${b.ref.y.toFixed(2)} dx${(t.x - b.ref.x).toFixed(1)} dz${(t.z - b.ref.z).toFixed(1)}`; }).join(", ") + ` held=${e.held ? e.held.id + ":" + e.held.phase + ":" + e.held.offset.toFixed(2) : "-"}`);
+        this.collapse(this.turn, "fall"); return;
+      }
     }
     if (this.phase === "turn") {
       const h = e.held;
@@ -287,62 +290,118 @@ export class Match {
     }
     return 1;
   }
+  /** balok yang sudah dicoba AI dan ternyata seret: id → jumlah balok di lapisnya saat dicoba
+      (kalau lapisnya berubah, balok itu boleh dicoba lagi karena bebannya ikut berubah) */
+  private aiStuck = new Map<number, number>();
+  aiLog: string[] = [];
+  private logAI(m: string) { this.aiLog.push(m); if (this.aiLog.length > 120) this.aiLog.shift(); }
+  private layerCount(L: number) { return this.engine.blocks.filter((x) => (x.state === "tower" || x.state === "held") && x.layer === L).length; }
+
   private async runAI(p: Player, tok: number) {
     const e = this.engine, s = p.skill ?? 0.5;
     const alive = () => this.token === tok && this.phase === "turn" && !this.destroyed;
+    const hurry = () => !!this.cfg.timer && this.timeLeft < 9;
     this.aiState = "think";
-    await this.wait(0.7 + Math.random() * 0.9 + (1 - s) * 0.4);
+    await this.wait(0.6 + Math.random() * 0.8 + (1 - s) * 0.4);
     if (!alive()) return;
-    const temp = 0.45 * (1 - s) + 0.02;
-    const cands = e.blocks.filter((b) => e.canTake(b))
-      .map((b) => ({ b, k: this.structRisk(b) - temp * Math.log(-Math.log(Math.random() + 1e-9)) }))
+    // lupakan catatan "seret" untuk balok yang lapisnya sudah berubah
+    for (const [id, n] of this.aiStuck) { const b = e.blocks[id]; if (!b || b.state !== "tower" || this.layerCount(b.layer) !== n) this.aiStuck.delete(id); }
+
+    const temp = 0.4 * (1 - s) + 0.02;
+    const ranked = e.blocks.filter((b) => e.canTake(b))
+      .map((b) => ({ b, k: this.structRisk(b) + (this.aiStuck.has(b.id) ? 2 : 0) - temp * Math.log(-Math.log(Math.random() + 1e-9)) }))
       .sort((a, b) => a.k - b.k).map((x) => x.b);
-    const tries = Math.min(cands.length, s > 0.25 ? 2 + Math.round(s * 3) : 1);
-    for (let k = 0; k < cands.length && alive(); k++) {
-      const last = k >= tries - 1;
-      const b = cands[k];
-      if (!e.grab(b.id, 5 + (1 - s) * 8, last ? 4.6 : 4.0)) continue;
-      e.held!.jitter = (1 - s) * 0.06;
+    // balok yang berisiko meruntuhkan (sisa satu sisi) hanya dicoba paling akhir
+    const safe = ranked.filter((b) => this.structRisk(b) < 1), risky = ranked.filter((b) => this.structRisk(b) >= 1);
+    const order = [...safe, ...risky];
+    const maxTries = Math.min(order.length, 5 + Math.round(s * 5));
+    const tol = 0.22 - 0.14 * s; // seberapa banyak menara boleh ikut bergeser saat meraba
+    let tried = 0;
+    const tested: { b: Block; strain: number }[] = [];
+
+    /** coba tarik keluar balok b; true bila berhasil sampai terangkat */
+    const attempt = async (b: Block, probe: boolean, force: number): Promise<"ok" | "stuck" | "risky" | "dead"> => {
+      if (!e.grab(b.id, 5 + (1 - s) * 7, force)) return "stuck";
+      e.held!.jitter = (1 - s) * 0.05;
       this.view.select(b.id);
       this.aiState = "pull";
       if (this.cfg.camAssist && !this.online) this.view.faceAxis(e.held!.axis, b.body.translation().y);
-      await this.wait(0.45);
-      if (!alive()) return;
+      await this.wait(0.35);
+      if (!alive() || !e.held) return "dead";
       const dir = Math.random() < 0.5 ? 1 : -1;
-      if (!last && s > 0.25) {
-        // meraba: dorong sedikit, rasakan apakah menara ikut bergerak
+      const giveUp = async () => { e.setPull(0); await this.wait(0.45); if (!alive()) return; e.letGo(); this.view.select(-1); await this.wait(0.25); };
+      if (probe) {
+        // meraba: dorong sedikit, rasakan seret & apakah menara ikut bergerak
         const p0 = e.positions(); p0.delete(b.id);
-        e.setPull(dir * 0.8);
-        await this.wait(0.9);
-        if (!alive() || !e.held) return;
-        const disp = e.maxDisp(p0), strain = e.held.strain;
-        if (disp > 0.16 - 0.11 * s || strain > 0.75 - 0.25 * s || Math.abs(e.held.offset) < 0.3) {
-          e.setPull(0); await this.wait(0.5); if (!alive()) return;
-          e.letGo(); this.view.select(-1); await this.wait(0.35);
-          continue;
-        }
+        e.held.force = 2.6; // meraba dengan lembut
+        e.setPull(dir * 0.9);
+        await this.wait(0.8);
+        if (!alive() || !e.held) return "dead";
+        const disp = e.maxDisp(p0), strain = e.held.strain, moved = Math.abs(e.held.offset);
+        tested.push({ b, strain });
+        if (moved < 0.3 || strain > 0.85) { this.logAI(`raba-seret L${b.layer}s${b.slot}`); this.aiStuck.set(b.id, this.layerCount(b.layer)); await giveUp(); return "stuck"; }
+        if (disp > tol) { this.logAI(`raba-goyang L${b.layer}s${b.slot}`); await giveUp(); return "risky"; }
       }
+      e.held.force = force;
       e.setPull(dir * 20);
-      let prev = 0, stuck = 0;
+      const pFull = e.positions(); pFull.delete(b.id);
+      const abortAt = 0.45 - 0.25 * s; // AI cermat lebih cepat mundur bila menara ikut terseret
+      let prev = Math.abs(e.held.offset), still = 0;
       while (alive() && e.held && e.held.phase !== "hover") {
         await this.wait(0.1);
         const h = e.held; if (!h) break;
-        if (h.phase === "pull") {
-          const off = Math.abs(h.offset);
-          stuck = off - prev < 0.02 ? stuck + 0.1 : 0; prev = off;
-          if (stuck > 2.2 && !last) { e.setPull(0); await this.wait(0.5); if (!alive()) return; e.letGo(); this.view.select(-1); break; }
-          if (stuck > 2.2 && last) { h.force = Math.min(6, h.force + 0.4); stuck = 1; }
+        if (h.phase !== "pull") continue;
+        const off = Math.abs(h.offset);
+        if (probe && off < 5 && e.maxDisp(pFull) > abortAt) {
+          this.logAI(`menara-goyang L${b.layer}s${b.slot}`);
+          this.aiStuck.set(b.id, this.layerCount(b.layer));
+          await giveUp();
+          return "risky";
+        }
+        still = off - prev < 0.015 ? still + 0.1 : 0; prev = off;
+        if (still > 1.3) {
+          // macet di tengah jalan: kembalikan dan coba balok lain
+          this.logAI(`macet L${b.layer}s${b.slot}`);
+          this.aiStuck.set(b.id, this.layerCount(b.layer));
+          await giveUp();
+          return "stuck";
         }
       }
-      if (e.held && e.held.phase === "hover") break;
+      if (e.held && e.held.phase === "hover") { this.logAI(`ambil L${b.layer}s${b.slot}`); return "ok"; }
+      return "dead";
+    };
+
+    let done = false;
+    for (const b of order) {
+      if (!alive()) return;
+      if (tried >= maxTries || hurry()) break;
+      if (this.aiStuck.has(b.id) && tried < order.length - 1) continue;
+      tried++;
+      const r = await attempt(b, true, 4.0);
+      if (r === "dead") return;
+      if (r === "ok") { done = true; break; }
+    }
+    if (!done && alive()) {
+      // semua yang dicoba seret/berisiko: pilih yang paling ringan dari hasil rabaan, tarik lebih kuat
+      const pick = tested.filter((t) => t.b.state === "tower" && e.canTake(t.b)).sort((a, b) => a.strain - b.strain || this.structRisk(a.b) - this.structRisk(b.b))[0]?.b
+        || order.find((b) => b.state === "tower" && e.canTake(b));
+      if (!pick) return;
+      const r = await attempt(pick, false, 5.2);
+      if (r !== "ok") {
+        // tetap macet: coba satu balok lain yang belum diraba
+        const other = order.find((b) => b !== pick && b.state === "tower" && e.canTake(b) && !tested.some((t) => t.b === b));
+        if (!other || (await attempt(other, false, 5.2)) !== "ok") return;
+      }
     }
     if (!alive() || !e.held || e.held.phase !== "hover") return;
     this.aiState = "place";
-    await this.wait(0.55 + Math.random() * 0.5);
+    await this.wait(0.5 + Math.random() * 0.4);
     if (!alive() || !e.held) return;
     const slots = e.slots();
-    const pick = slots.find((x) => x.slot === 1) && Math.random() < 0.6 ? slots.find((x) => x.slot === 1)! : slots[Math.floor(Math.random() * slots.length)];
-    e.place(pick, (1 - s) * 0.32, (1 - s) * 0.08);
+    // isi tengah dulu bila memulai lapis baru (lebih stabil), selain itu tempat yang tersedia
+    const mid = slots.find((x) => x.slot === 1);
+    const pick = mid && (slots.length === 3 || Math.random() < 0.7) ? mid : slots[Math.floor(Math.random() * slots.length)];
+    e.place(pick, (1 - s) * 0.12, (1 - s) * 0.03);
     this.placed = true;
   }
 

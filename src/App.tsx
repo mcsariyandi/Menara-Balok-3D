@@ -10,8 +10,48 @@ import { audioSettings, sfx, unlockAudio } from "./game/audio";
 import { Avatar, Btn, Modal, Header, Toggle, Seg, Coins, Stars, AsyncImg, TowerLogo, cn, flagOf } from "./ui";
 
 export const VERSION = "1.0.0";
+/** versi game: dari APK (versionName), atau versi rilis terbaru di GitHub untuk web */
+function useGameVersion() {
+  const [v, setV] = useState(() => { try { const b = (window as any).AndroidBridge; return b?.version ? String(b.version()) : ""; } catch { return ""; } });
+  useEffect(() => {
+    if (v) return;
+    const cached = sessionStorage.getItem("mb.ver"); if (cached) { setV(cached); return; }
+    fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => { const t = d?.tag_name ? String(d.tag_name).replace(/^v/, "") : VERSION; sessionStorage.setItem("mb.ver", t); setV(t); })
+      .catch(() => setV(VERSION));
+  }, [v]);
+  return v || VERSION;
+}
 export const REPO = "mcsariyandi/Menara-Balok-3D";
 const APK_URL = `https://github.com/${REPO}/releases/latest/download/MenaraBalok3D.apk`;
+
+const WEB_CHOICE_KEY = "menarabalok.webchoice";
+const isAndroidUA = () => /Android/i.test(navigator.userAgent);
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => typeof matchMedia !== "undefined" && (matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || !!(navigator as any).standalone);
+// tangkap ajakan "pasang ke layar utama" (PWA) sedini mungkin
+let installEvt: any = null;
+const installSubs = new Set<() => void>();
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; installSubs.forEach((f) => f()); });
+  window.addEventListener("appinstalled", () => { installEvt = null; installSubs.forEach((f) => f()); });
+}
+function useInstall() {
+  const [, set] = useState(0);
+  useEffect(() => { const f = () => set((n) => n + 1); installSubs.add(f); return () => { installSubs.delete(f); }; }, []);
+  const prompt = async () => { if (!installEvt) return; try { installEvt.prompt(); await installEvt.userChoice; } catch { /* abaikan */ } installEvt = null; installSubs.forEach((f) => f()); };
+  return { canInstall: !!installEvt, prompt };
+}
+function goFullscreen() {
+  try {
+    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+    const el: any = document.documentElement;
+    const p = (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el);
+    if (p && p.catch) p.catch(() => {});
+    const o: any = screen.orientation;
+    if (o && o.lock) o.lock("portrait").catch(() => {});
+  } catch { /* abaikan */ }
+}
 
 type Screen = "home" | "career" | "local" | "online" | "friends" | "shop" | "profile" | "settings" | "daily";
 const isApp = () => !!(window as any).AndroidBridge;
@@ -46,7 +86,12 @@ export default function App() {
   const [toastMsg, setToast] = useState("");
   const [invite, setInvite] = useState<Invite | null>(null);
   const [daily, setDaily] = useState<{ day: number; coins: number } | null>(null);
-  const [welcome, setWelcome] = useState(() => !isApp() && !sessionStorage.getItem("mb.web"));
+  const [webChoice, setWebChoice] = useState(() => {
+    if (isApp() || isStandalone()) return false;
+    if (/[?&]webchoice\b/.test(location.search)) return true;
+    try { if (localStorage.getItem(WEB_CHOICE_KEY) === "web") return false; } catch { /* abaikan */ }
+    return true;
+  });
   const [update, setUpdate] = useState<{ ver: string; url: string } | null>(null);
   const session = useRef<Session | null>(null);
   const toastT = useRef(0);
@@ -77,6 +122,7 @@ export default function App() {
   }, []);
 
   back.current = () => {
+    if (webChoice) return false;
     if ((window as any).__gameBack) return (window as any).__gameBack();
     if (screen !== "home") { setScreen("home"); return true; }
     return false;
@@ -100,6 +146,8 @@ export default function App() {
     setScreen("online");
     toast(`Bergabung ke room ${inv.code}…`);
   };
+
+  if (webChoice) return <WebChoice onWeb={(remember) => { if (remember) { try { localStorage.setItem(WEB_CHOICE_KEY, "web"); } catch { /* abaikan */ } } unlockAudio(); goFullscreen(); setWebChoice(false); }} />;
 
   if (!p.name) return <Setup onDone={() => { social.start(profile.name); publishMe(); const d = checkDaily(); if (d) setDaily(d); }} />;
 
@@ -141,7 +189,7 @@ export default function App() {
       )}
       {toastMsg && <Toast m={toastMsg} />}
       {invite && <InvitePop inv={invite} onNo={() => { social.replyInvite(invite, false); setInvite(null); }} onYes={() => acceptInvite(invite)} />}
-      {daily && !welcome && (
+      {daily && (
         <Modal title="Hadiah Harian" onClose={() => setDaily(null)}>
           <div className="grid grid-cols-7 gap-1 mb-4">
             {DAILY_REWARD.map((c, i) => (
@@ -153,19 +201,43 @@ export default function App() {
           <Btn kind="honey" className="w-full" onClick={() => { const d = claimDaily(); if (d) { sfx.coin(); toast(`+${d.coins} koin`); } setDaily(null); }}>Ambil {daily.coins} koin</Btn>
         </Modal>
       )}
-      {welcome && (
-        <Modal>
-          <div className="text-center">
-            <div className="flex justify-center mb-2"><TowerLogo size={72} /></div>
-            <h2 className="title-wood text-3xl">Menara Balok 3D</h2>
-            <p className="text-mute text-sm mt-2 mb-5">Mainkan langsung di browser, atau pasang aplikasi Android supaya lebih lancar dan bisa main layar penuh.</p>
-            <div className="flex flex-col gap-2">
-              <Btn kind="honey" onClick={() => { sessionStorage.setItem("mb.web", "1"); setWelcome(false); unlockAudio(); }}>▶ Main di browser</Btn>
-              {/android/i.test(navigator.userAgent) && <Btn onClick={() => openUrl(APK_URL)}>⬇ Pasang APK Android</Btn>}
-            </div>
+    </div>
+  );
+}
+
+/* ================= Pilihan: pasang aplikasi atau main lewat web (seperti Biliar 3D) ================= */
+function WebChoice({ onWeb }: { onWeb: (remember: boolean) => void }) {
+  const { canInstall, prompt } = useInstall();
+  const [remember, setRemember] = useState(false);
+  const [apkStarted, setApkStarted] = useState(false);
+  const android = isAndroidUA();
+  return (
+    <div className="screen items-center justify-center p-4">
+      <div className="panel pop w-full max-w-[560px] rounded-3xl p-5 flex flex-col gap-3 max-h-[96dvh] overflow-y-auto scroll">
+        <div className="flex flex-col items-center gap-2">
+          <TowerLogo size={64} />
+          <div className="title-wood text-[26px]">Mainkan Menara Balok 3D</div>
+        </div>
+        <div className="grid gap-3 min-[520px]:grid-cols-2">
+          <div className="flex flex-col gap-2 rounded-2xl border border-honey/40 bg-honey/[.07] p-3">
+            <div className="font-display text-[17px] text-cream">📱 Pasang aplikasi Android</div>
+            <p className="flex-1 text-xs leading-snug text-cream/75">{android ? "Layar penuh, lebih lancar, getar, dan dapat pemberitahuan update." : "File APK khusus untuk HP Android. Di perangkat ini, main lewat web saja."}</p>
+            <Btn kind="honey" onClick={() => { window.location.href = APK_URL; setApkStarted(true); }}>⬇️ Download APK</Btn>
+            {apkStarted && <p className="text-[11px] leading-snug text-ok">Setelah unduhan selesai, buka file APK untuk memasang. Jika diminta, izinkan "instal aplikasi tidak dikenal".</p>}
           </div>
-        </Modal>
-      )}
+          <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/25 p-3">
+            <div className="font-display text-[17px] text-cream">🌐 Main lewat web</div>
+            <p className="flex-1 text-xs leading-snug text-cream/75">Langsung main di browser tanpa memasang apa pun. Progres tersimpan di browser ini.</p>
+            <Btn onClick={() => onWeb(remember)}>▶ Main sekarang</Btn>
+            {canInstall && <Btn kind="ghost" small onClick={prompt}>📲 Pasang ke layar utama</Btn>}
+            {!canInstall && isIOS() && <p className="text-[11px] leading-snug text-ok">📲 Di iPhone: ketuk Bagikan → "Tambah ke Layar Utama".</p>}
+          </div>
+        </div>
+        <label className="flex items-center justify-center gap-2 text-xs text-cream/70 cursor-pointer">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-4 h-4 accent-[#f0b45a]" />
+          Jangan tanyakan lagi di perangkat ini
+        </label>
+      </div>
     </div>
   );
 }
@@ -218,6 +290,7 @@ function Setup({ onDone }: { onDone: () => void }) {
 /* ================= Beranda ================= */
 function Home({ go, play, update }: { go: (s: Screen) => void; play: (r: GameReq) => void; update: { ver: string; url: string } | null }) {
   const lv = levelInfo();
+  const { canInstall, prompt } = useInstall();
   const stars = Object.values(profile.stars).reduce((a, b) => a + b, 0);
   const nextLevel = LEVELS.find((l) => !profile.stars[l.id]) || LEVELS[LEVELS.length - 1];
   return (
@@ -235,6 +308,13 @@ function Home({ go, play, update }: { go: (s: Screen) => void; play: (r: GameReq
         <button className="glass rounded-full w-10 h-10" onClick={() => go("settings")}>⚙️</button>
       </div>
 
+      {!isApp() && !isStandalone() && canInstall && (
+        <div className="mt-3 panel rounded-2xl p-3 flex items-center gap-3">
+          <span className="text-xl">📲</span>
+          <p className="flex-1 text-xs text-cream/80 leading-snug">Pasang ke layar utama untuk layar penuh.</p>
+          <Btn small kind="honey" onClick={prompt}>Pasang</Btn>
+        </div>
+      )}
       {update && <button onClick={() => openUrl(update.url)} className="mt-3 w-full panel rounded-2xl p-3 text-left text-sm"><b className="text-honey-hi">Versi {update.ver} tersedia.</b> <span className="text-mute">Ketuk untuk unduh APK terbaru.</span></button>}
 
       <div className="text-center mt-6 mb-5">
@@ -716,12 +796,13 @@ function EditProfile({ onClose, toast }: { onClose: () => void; toast: (m: strin
 /* ================= Pengaturan ================= */
 function Settings({ back, toast }: { back: () => void; toast: (m: string) => void }) {
   useProfile();
+  const ver = useGameVersion();
   const s = profile.settings;
   const set = (k: Partial<typeof s>) => { Object.assign(profile.settings, k); audioSettings.sfx = profile.settings.sfx; audioSettings.vibrate = profile.settings.vibrate; save(); };
   return (
     <>
       <Header title="Pengaturan" onBack={back} />
-      <div className="flex-1 min-h-0 scroll px-4 pb-6">
+      <div className="flex-1 min-h-0 scroll px-4 pb-4 flex flex-col">
         <div className="panel rounded-3xl p-4">
           <div className="text-sm text-mute mb-2">Kualitas grafis</div>
           <Seg value={s.quality} set={(q) => { set({ quality: q }); toast("Berlaku di permainan berikutnya"); }} opts={[["low", "Hemat"], ["med", "Sedang"], ["high", "Tinggi"]]} />
@@ -734,11 +815,7 @@ function Settings({ back, toast }: { back: () => void; toast: (m: string) => voi
           <Toggle on={s.camAssist} set={(v) => set({ camAssist: v })} label="Kamera bantu" sub="Kamera otomatis menghadap sisi balok yang dipilih" />
           <Toggle on={s.hints} set={(v) => set({ hints: v })} label="Petunjuk" sub="Tampilkan petunjuk di bawah layar" />
         </div>
-        <div className="panel rounded-3xl p-4 mt-3 text-sm text-mute leading-relaxed">
-          <div className="text-cream font-semibold">Menara Balok 3D v{VERSION}</div>
-          Tekstur kayu: Oak Wood Planks dari Poly Haven (CC0). Fisika: Rapier. Online memakai broker MQTT publik, tanpa akun dan tanpa server sendiri.
-          {!isApp() && <Btn small className="mt-3 w-full" onClick={() => openUrl(APK_URL)}>⬇ Unduh APK Android</Btn>}
-        </div>
+        <div className="mt-auto pt-8 text-center text-xs text-mute/70 tracking-wide">Menara Balok 3D · v{ver}</div>
       </div>
     </>
   );

@@ -97,6 +97,7 @@ export class Engine {
   friction: number;
 
   heights: number[] = [];
+  private calm: { id: number; until: number }[] = [];
 
   constructor(public opts: EngineOpts) {
     this.rand = rng(opts.seed);
@@ -145,16 +146,20 @@ export class Engine {
       let maxH = 0;
       // pola beban lapis (seperti menara asli): sering balok tengah longgar, kadang satu sisi, kadang semua seret
       const r = this.rand(), looseSide = this.rand() < 0.5 ? 0 : 2;
+      const pre: number[] = [];
+      for (let s = 0; s < 3; s++) {
+        const j = (this.rand() - 0.5) * 0.2;
+        const t0 = r < 0.38 ? (s === 1 ? 0.06 : 0.5) : r < 0.72 ? (s === looseSide ? 0.08 : s === 1 ? 0.42 : 0.55) : 0.3;
+        pre.push(Math.max(0.02, Math.min(1, t0 + j + (this.opts.rough || 0))));
+      }
       for (let s = 0; s < 3; s++) {
         const h = BH * (1 + v * (this.rand() * 2 - 1));
         maxH = Math.max(maxH, h);
         const off = (s - 1) * (BW + GAP);
         const p = i % 2 === 0 ? { x: 0, y: base + h / 2 + 0.002, z: off } : { x: off, y: base + h / 2 + 0.002, z: 0 };
         const b = this.makeBlock(id++, h, p, i % 2 === 0 ? Q_X : Q_Z, i, s);
-        const j = (this.rand() - 0.5) * 0.2;
         // pola ini meniru menara asli: biasanya ada 1 balok longgar per lapis, balok lain agak seret
-        b.tight = r < 0.38 ? (s === 1 ? 0.06 : 0.5) : r < 0.72 ? (s === looseSide ? 0.08 : s === 1 ? 0.42 : 0.55) : 0.3;
-        b.tight = Math.max(0.02, Math.min(1, b.tight + j + (this.opts.rough || 0)));
+        b.tight = pre[s];
       }
       base += maxH + 0.004;
     }
@@ -190,6 +195,15 @@ export class Engine {
     if (this.held) this.stepHeld();
     this.world.step();
     this.time += DT;
+    if (this.hush && this.time >= this.hush) {
+      this.hush = 0;
+      const calmIds = new Set(this.calm.map((c) => c.id));
+      for (const o of this.blocks) if (o.state === "tower" && !calmIds.has(o.id)) { o.body.setLinearDamping(0.04); o.body.setAngularDamping(0.08); }
+    }
+    if (this.calm.length && this.calm[0].until <= this.time) {
+      for (const c of this.calm.filter((c) => c.until <= this.time)) { const b = this.blocks[c.id]; b.body.setLinearDamping(0.04); b.body.setAngularDamping(0.08); }
+      this.calm = this.calm.filter((c) => c.until > this.time);
+    }
     // suara benturan: perubahan kecepatan mendadak
     for (const b of this.blocks) {
       if (b.body.isSleeping()) { this.lastV[b.id] = 0; continue; }
@@ -265,7 +279,7 @@ export class Engine {
     const t = b.body.translation(), r = b.body.rotation();
     b.body.lockRotations(true, true);
     b.body.wakeUp();
-    this.setCollider(b, this.muFor(this.tightness(b)), true);
+    this.setFriction(b, this.muFor(this.tightness(b)), true);
     b.state = "held";
     this.held = { id, origin: { x: t.x, y: t.y, z: t.z }, axis: longAxis(r), rot: { x: r.x, y: r.y, z: r.z, w: r.w }, offset: 0, target: 0, aim: 0, speed, force, jitter: 0, strain: 0, phase: "pull", rubbing: 0 };
     return true;
@@ -277,20 +291,26 @@ export class Engine {
     if (h.phase === "pull" || h.phase === "auto") {
       b.body.resetForces(true);
       b.body.lockRotations(false, true);
-      this.restoreFriction(b);
+      this.setFriction(b, this.friction, false);
       b.state = "tower";
     }
     this.held = null;
   }
   /** Rapier menyimpan gesekan di kontak yang sudah ada, jadi collider dibuat ulang agar gesekan baru langsung berlaku */
-  private setCollider(b: Block, mu: number, min: boolean) {
+  /** ganti gesekan balok. Rapier menyimpan gesekan di kontak yang sudah ada, jadi collider diganti.
+      Collider BARU dibuat dulu baru yang lama dihapus: kalau dibalik, nomor collider lama dipakai ulang
+      dan data kontak basi ikut terbawa (balok bisa menembus balok di bawahnya). */
+  private setFriction(b: Block, mu: number, min: boolean) {
     const old = b.body.collider(0);
-    if (old) this.world.removeCollider(old, false);
     const d = RAPIER.ColliderDesc.cuboid(BL / 2, b.hy, BW / 2).setDensity(0.62).setFriction(mu).setRestitution(0.04);
     if (min) d.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min);
     this.world.createCollider(d, b.body);
+    if (old) this.world.removeCollider(old, true);
+    // kontak baru belum "hangat": redam menara sebentar supaya hentakan kecilnya tidak menumpuk jadi goyangan
+    this.hush = this.time + 0.2;
+    for (const o of this.blocks) if (o.state === "tower") { o.body.wakeUp(); o.body.setLinearDamping(5); o.body.setAngularDamping(5); }
   }
-  private restoreFriction(b: Block) { this.setCollider(b, this.friction, false); }
+  private hush = 0;
   setPull(target: number) {
     const h = this.held; if (!h || h.phase !== "pull") return;
     h.target = Math.max(-CLEAR, Math.min(CLEAR, target));
@@ -331,14 +351,14 @@ export class Engine {
         for (const o of this.blocks) {
           if (o.state !== "tower" || Math.abs(o.layer - L) !== 1) continue;
           const mm = o.body.mass();
-          o.body.applyImpulse({ x: h.axis.x * mm * 6 * k * (this.rand() - 0.3), y: 0, z: h.axis.z * mm * 6 * k * (this.rand() - 0.3) }, true);
+          o.body.applyImpulse({ x: h.axis.x * mm * 1.6 * k * (this.rand() - 0.5), y: 0, z: h.axis.z * mm * 1.6 * k * (this.rand() - 0.5) }, true);
         }
       }
       if (Math.abs(h.offset) >= CLEAR - 0.05) {
         // sudah lepas dari menara: tangan mengangkatnya
         b.body.resetForces(false);
         b.body.lockRotations(false, false);
-        this.restoreFriction(b);
+        this.setFriction(b, this.friction, false);
         b.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
         h.rubbing = 0; h.strain = 0;
         const top = this.towerTopY();
@@ -346,7 +366,7 @@ export class Engine {
         const dir = Math.sign(h.offset);
         const hover = { x: c.x + h.axis.x * dir * 2.5, y: top + 5.5, z: c.z + h.axis.z * dir * 2.5 };
         h.phase = "lift";
-        h.path = { from: { x: t.x, y: t.y, z: t.z }, to: hover, rFrom: b.body.rotation(), rTo: h.rot, t: 0, dur: 1.0, arc: 1.5 };
+        h.path = { from: { x: t.x, y: t.y, z: t.z }, to: hover, rFrom: b.body.rotation(), rTo: h.rot, t: 0, dur: 1.25, arc: 1.5 };
       }
       return;
     }
@@ -359,11 +379,13 @@ export class Engine {
       let y = p.from.y + (p.to.y - p.from.y) * ey2;
       let x = p.from.x + (p.to.x - p.from.x) * e, z = p.from.z + (p.to.z - p.from.z) * e;
       if (h.phase === "lift") {
-        // naik tegak lurus dulu sampai di atas puncak, baru bergeser ke atas menara
-        const k1 = Math.min(1, k / 0.55), e1 = k1 * k1 * (3 - 2 * k1);
-        const k2 = Math.max(0, (k - 0.55) / 0.45), e2 = k2 * k2 * (3 - 2 * k2);
+        // 1) menjauh dari menara 2,5 cm, 2) naik tegak sampai di atas puncak, 3) bergeser ke atas menara
+        const sm = (a: number, b: number) => { const q = Math.max(0, Math.min(1, (k - a) / (b - a))); return q * q * (3 - 2 * q); };
+        const e0 = sm(0, 0.22), e1 = sm(0.22, 0.62), e2 = sm(0.62, 1);
+        const dir = Math.sign(h.offset) || 1;
+        const ox = p.from.x + h.axis.x * dir * 2.5 * e0, oz = p.from.z + h.axis.z * dir * 2.5 * e0;
         y = p.from.y + (p.to.y - p.from.y) * e1;
-        x = p.from.x + (p.to.x - p.from.x) * e2; z = p.from.z + (p.to.z - p.from.z) * e2;
+        x = ox + (p.to.x - (p.from.x + h.axis.x * dir * 2.5)) * e2; z = oz + (p.to.z - (p.from.z + h.axis.z * dir * 2.5)) * e2;
       }
       if (h.phase === "drop") {
         // geser mendatar di atas puncak dulu, baru turun tegak lurus ke tempatnya (tidak menyenggol balok tetangga)
@@ -402,43 +424,75 @@ export class Engine {
   }
 
   /** tempat-tempat yang bisa diisi di puncak menara */
+  /** pusat kolom menara (x,z) dari dua lapis teratas: tiap balok memberi satu persamaan di arah
+      tegak lurus sumbunya (posisi slotnya), lalu diselesaikan kuadrat terkecil. Tidak bergeser walau
+      ada balok yang hilang atau menonjol keluar. */
+  private columnCenter(layers: number[]) {
+    let A11 = 0, A12 = 0, A22 = 0, b1 = 0, b2 = 0, n = 0, sx = 0, sz = 0;
+    for (const b of this.blocks) {
+      if (b.state !== "tower" || !layers.includes(b.layer)) continue;
+      const t = b.body.translation(), a = longAxis(b.body.rotation());
+      const nx = -a.z, nz = a.x, d = t.x * nx + t.z * nz - (b.slot - 1) * (BW + GAP);
+      A11 += nx * nx; A12 += nx * nz; A22 += nz * nz; b1 += nx * d; b2 += nz * d;
+      sx += t.x; sz += t.z; n++;
+    }
+    const det = A11 * A22 - A12 * A12;
+    if (n && Math.abs(det) > 0.05) return { x: (A22 * b1 - A12 * b2) / det, z: (A11 * b2 - A12 * b1) / det };
+    if (n) return { x: sx / n, z: sz / n };
+    const c = this.towerCenter(); return { x: c.x, z: c.z };
+  }
+
+  /** tempat-tempat yang bisa diisi di puncak menara (rapi mengikuti grid menara) */
   slots(): { layer: number; slot: number; pos: V3; rot: Q4 }[] {
     const top = this.topLayer();
     const inTop = this.blocks.filter((b) => b.state === "tower" && b.layer === top);
     const full = inTop.length >= 3;
     const layer = full ? top + 1 : top;
     const used = new Set(full ? [] : inTop.map((b) => b.slot));
-    // acuan: balok di lapis acuan (lapis teratas bila belum penuh, lapis di bawahnya bila membuka lapis baru)
-    const refLayer = full ? top : top - 1;
-    const refs = this.blocks.filter((b) => b.state === "tower" && b.layer === refLayer);
-    const sameOri = full ? null : inTop[0];
-    let cx = 0, cz = 0, n = 0, topY = 0;
-    for (const b of refs) { const t = b.body.translation(); cx += t.x; cz += t.z; n++; topY = Math.max(topY, t.y + b.hy); }
-    if (!n) { const c = this.towerCenter(); cx = c.x; cz = c.z; n = 1; }
-    cx /= n; cz /= n;
-    // arah lapis baru: tegak lurus lapis acuan
-    let rot: Q4, axis: V3;
-    if (sameOri) { const r = sameOri.body.rotation(); rot = yawOnly(r); axis = longAxis(rot); }
-    else {
-      const r = refs[0] ? refs[0].body.rotation() : Q_X;
-      const a = longAxis(r);
-      axis = { x: -a.z, y: 0, z: a.x };
-      rot = yawQuat(Math.atan2(-axis.z, axis.x));
+    const below = full ? top : top - 1; // lapis tempat balok baru akan bertumpu
+    const support = this.blocks.filter((b) => b.state === "tower" && b.layer === below);
+    // arah: sama dengan balok yang sudah ada di lapis ini, atau tegak lurus lapis penumpu
+    let axis: V3;
+    if (!full && inTop.length) {
+      // rata-rata arah balok di lapis ini (tanda disamakan)
+      const a0 = longAxis(inTop[0].body.rotation());
+      let ax = 0, az = 0;
+      for (const b of inTop) { const a = longAxis(b.body.rotation()); const sg = a.x * a0.x + a.z * a0.z < 0 ? -1 : 1; ax += a.x * sg; az += a.z * sg; }
+      const l = Math.hypot(ax, az) || 1; axis = { x: ax / l, y: 0, z: az / l };
+    } else {
+      const a0 = support[0] ? longAxis(support[0].body.rotation()) : { x: 1, y: 0, z: 0 };
+      let ax = 0, az = 0;
+      for (const b of support) { const a = longAxis(b.body.rotation()); const sg = a.x * a0.x + a.z * a0.z < 0 ? -1 : 1; ax += a.x * sg; az += a.z * sg; }
+      const l = Math.hypot(ax, az) || 1;
+      axis = { x: -az / l, y: 0, z: ax / l };
     }
-    // pusat lapis: di atas pusat lapis acuan; slot bergeser tegak lurus sumbu panjang
+    const rot = yawQuat(Math.atan2(-axis.z, axis.x));
+    const c = this.columnCenter(full ? [top, top - 1] : [top, top - 1, top - 2]);
     const px = -axis.z, pz = axis.x;
-    if (sameOri) {
-      // pakai posisi balok yang sudah ada di lapis ini sebagai acuan tinggi & pusat
-      const t = sameOri.body.translation();
-      const k = sameOri.slot - 1;
-      cx = t.x - px * k * (BW + GAP); cz = t.z - pz * k * (BW + GAP);
-    }
-    const y = (sameOri ? sameOri.body.translation().y - sameOri.hy : topY) + BH / 2 + 0.25;
     const out = [];
+    // posisi tegak-lurus: ikuti balok tetangga yang sudah ada di lapis ini (supaya tidak menindih / menekan mereka)
+    const W = BW + GAP + 0.02;
+    const q0 = c.x * px + c.z * pz;
+    const along0 = c.x * axis.x + c.z * axis.z;
     for (let s = 0; s < 3; s++) {
       if (used.has(s)) continue;
-      const k = s - 1;
-      out.push({ layer, slot: s, pos: { x: cx + px * k * (BW + GAP), y, z: cz + pz * k * (BW + GAP) }, rot });
+      let q = q0 + (s - 1) * (BW + GAP);
+      if (!full && inTop.length) {
+        let sum = 0, n = 0;
+        for (const b of inTop) { const t = b.body.translation(); sum += t.x * px + t.z * pz + (s - b.slot) * W; n++; }
+        q = sum / n;
+      }
+      const x = px * q + axis.x * along0, z = pz * q + axis.z * along0;
+      // tinggi: puncak tertinggi balok penumpu yang benar-benar berada di bawah tapak slot ini
+      let yTop = 0;
+      for (const b of support) {
+        const t = b.body.translation(), a = longAxis(b.body.rotation());
+        const dx = x - t.x, dz = z - t.z;
+        const along = Math.abs(dx * a.x + dz * a.z), across = Math.abs(-dx * a.z + dz * a.x);
+        if (along < BL / 2 + BW / 2 && across < BW / 2 + BL / 2) yTop = Math.max(yTop, t.y + b.hy);
+      }
+      if (!yTop) yTop = this.towerTopY();
+      out.push({ layer, slot: s, pos: { x, y: yTop + BH / 2 + 0.05, z }, rot });
     }
     return out;
   }
@@ -451,7 +505,7 @@ export class Engine {
     const to = { x: slot.pos.x + err * (this.rand() * 2 - 1), y: slot.pos.y, z: slot.pos.z + err * (this.rand() * 2 - 1) };
     const rTo = yawErr ? mulQ(yawQuat(yawErr * (this.rand() * 2 - 1)), slot.rot) : slot.rot;
     h.phase = "drop";
-    h.path = { from: { x: t.x, y: t.y, z: t.z }, to, rFrom: b.body.rotation(), rTo, t: 0, dur: 0.8, arc: BH + 0.8 };
+    h.path = { from: { x: t.x, y: t.y, z: t.z }, to, rFrom: b.body.rotation(), rTo, t: 0, dur: 1.0, arc: BH + 0.8 };
     b.layer = slot.layer; b.slot = slot.slot; b.bottom = false;
     return true;
   }
@@ -461,7 +515,9 @@ export class Engine {
     b.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     b.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     b.state = "tower";
-    const t = b.body.translation(); b.ref = { x: t.x, y: t.y - 0.25, z: t.z };
+    const t = b.body.translation(); b.ref = { x: t.x, y: t.y - 0.05, z: t.z };
+    b.body.setLinearDamping(6); b.body.setAngularDamping(8);
+    this.calm.push({ id: b.id, until: this.time + 0.45 });
     this.held = null;
   }
 

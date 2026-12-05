@@ -185,7 +185,7 @@ export class Match {
         this.quakeT -= dt;
         // aba-aba dulu (pemberitahuan kecil, bukan peringatan merah), lalu meja bergetar
         if (!this.quakeWarned && this.quakeT <= 1.6) { this.quakeWarned = true; this.toast(tr("quakeSoon")); audio.vibrate(30); }
-        if (this.quakeT <= 0) { this.quakeT = 9 + Math.random() * 5; this.quakeWarned = false; e.shake(18 + Math.random() * 10); audio.vibrate(120); }
+        if (this.quakeT <= 0) { this.quakeT = 12 + Math.random() * 5; this.quakeWarned = false; e.shake(18 + Math.random() * 10); audio.vibrate(120); }
       }
       const fell = e.fallen();
       if (fell.length) {

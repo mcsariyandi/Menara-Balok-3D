@@ -127,6 +127,7 @@ export class View {
   table!: THREE.Mesh;
   key: THREE.SpotLight;
   contact!: THREE.Mesh;
+  rim!: THREE.Mesh;
   ray = new THREE.Raycaster();
   cam = { yaw: 0.65, pitch: 0.32, dist: 62, ty: 13, cx: 0, cz: 0 };
   goal: Partial<typeof this.cam> = {};
@@ -205,7 +206,7 @@ export class View {
     // tepi meja membulat (bibir meja), memakai material yang sama
     const rim = new THREE.Mesh(new THREE.TorusGeometry(TABLE_R, 1.6, 12, 160), this.table.material);
     rim.rotation.x = Math.PI / 2; rim.position.y = -1.6; rim.receiveShadow = true;
-    this.scene.add(rim);
+    this.scene.add(rim); this.rim = rim;
     // bayangan kontak lembut di kaki menara (oklusi ambien yang tidak bisa dibuat lampu)
     this.contact = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshBasicMaterial({ map: contactTex(), transparent: true, depthWrite: false, color: 0x000000, opacity: 0.75 }));
     if (quality === "high") this.initAO();
@@ -483,6 +484,8 @@ export class View {
     if (engine) {
       if (remote) this.applyRemote(1 - Math.pow(0.0005, dt));
       else this.syncFromEngine(engine);
+      // meja ikut bergetar saat gempa (tampilan mengikuti meja fisika)
+      if (!remote) { const o = engine.tableOffset(); this.table.position.x = o.x; this.table.position.z = o.z; this.rim.position.x = o.x; this.rim.position.z = o.z; }
     }
     const pulse = 0.55 + Math.sin(this.time * 5) * 0.35;
     if (this.hiMat) this.hiMat.emissiveIntensity = 1.1 + Math.sin(this.time * 4) * 0.5;

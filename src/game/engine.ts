@@ -84,7 +84,7 @@ export interface Held {
   strain: number;        // 0..1 seberapa keras jari mendorong (balok seret)
   aim: number;           // posisi target yang sedang dikejar (mengikuti `target` dengan batas kecepatan)
   phase: "pull" | "auto" | "lift" | "hover" | "drop";
-  path?: { from: V3; to: V3; rFrom: Q4; rTo: Q4; t: number; dur: number; arc: number };
+  path?: { from: V3; to: V3; rFrom: Q4; rTo: Q4; t: number; dur: number; arc: number; out?: number };
   rubbing: number;       // kecepatan gesek saat ini (untuk suara)
   maxOut: number;        // seberapa jauh balok pernah keluar dari tempatnya (cm)
 }
@@ -101,6 +101,9 @@ export class Engine {
 
   heights: number[] = [];
   private calm: { id: number; until: number }[] = [];
+  private table!: RAPIER.RigidBody;
+  /** gempa: meja bergetar (bukan dorongan acak per balok) */
+  private quake: { t: number; dur: number; amp: number; f: number; ax: number; az: number; ph: number } | null = null;
 
   constructor(public opts: EngineOpts) {
     this.rand = rng(opts.seed);
@@ -121,8 +124,9 @@ export class Engine {
     // kontak lebih kaku (bawaan 30 Hz) supaya menara 18 lapis tidak pelan-pelan miring sendiri
     const cfg = (globalThis as any).__CFG || {};
     world.integrationParameters.contact_natural_frequency = cfg.f ?? 120;
-    const table = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1, 0));
-    world.createCollider(RAPIER.ColliderDesc.cuboid(150, 1, 150).setFriction(0.75).setRestitution(0.05), table);
+    // meja = benda kinematik: diam biasanya, tapi bisa digetarkan saat gempa (gesekan yang menggerakkan menara)
+    this.table = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -1, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(150, 1, 150).setFriction(0.75).setRestitution(0.05), this.table);
     return world;
   }
 
@@ -196,6 +200,17 @@ export class Engine {
 
   step() {
     if (this.held) this.stepHeld();
+    if (this.quake) {
+      const q = this.quake; q.t += DT;
+      if (q.t >= q.dur) { this.table.setNextKinematicTranslation({ x: 0, y: -1, z: 0 }); this.quake = null; }
+      else {
+        // getaran meja: naik lalu reda, arah sedikit berputar (seperti meja disenggol / lantai bergetar)
+        const env = Math.sin((Math.PI * q.t) / q.dur), w = 2 * Math.PI * q.f * q.t;
+        const a = q.amp * env * Math.sin(w), b = q.amp * 0.45 * env * Math.sin(w * 1.37 + q.ph);
+        this.table.setNextKinematicTranslation({ x: q.ax * a - q.az * b, y: -1, z: q.az * a + q.ax * b });
+        if (((q.t / DT) | 0) % 12 === 0) for (const o of this.blocks) if (o.state === "tower") o.body.wakeUp();
+      }
+    }
     this.world.step();
     this.time += DT;
     if (this.hush && this.time >= this.hush) {
@@ -367,10 +382,24 @@ export class Engine {
         h.rubbing = 0; h.strain = 0;
         const top = this.towerTopY();
         const c = this.towerCenter();
-        const dir = Math.sign(h.offset);
-        const hover = { x: c.x + h.axis.x * dir * 2.5, y: top + 5.5, z: c.z + h.axis.z * dir * 2.5 };
+        const dir = Math.sign(h.offset) || 1;
+        // jauhkan dulu dari menara sampai bebas dari balok mana pun di atasnya (termasuk balok yang menonjol),
+        // baru naik — tangan tidak "menyendok" balok lain
+        const ux = h.axis.x * dir, uz = h.axis.z * dir;
+        let reach = -Infinity;
+        for (const o of this.blocks) {
+          if (o.state !== "tower" || o.id === b.id) continue;
+          const ot = o.body.translation(); if (ot.y + o.hy < t.y - BH) continue;
+          const oa = longAxis(o.body.rotation());
+          const ext = Math.abs(oa.x * ux + oa.z * uz) * BL / 2 + Math.abs(-oa.z * ux + oa.x * uz) * BW / 2;
+          reach = Math.max(reach, ot.x * ux + ot.z * uz + ext);
+        }
+        const nearEnd = t.x * ux + t.z * uz - BL / 2;
+        const out = Math.min(12, Math.max(2.5, reach + 0.8 - nearEnd));
+        const hover = { x: c.x + ux * 2.5, y: top + 5.5, z: c.z + uz * 2.5 };
+        this.carry(b, true);
         h.phase = "lift";
-        h.path = { from: { x: t.x, y: t.y, z: t.z }, to: hover, rFrom: b.body.rotation(), rTo: h.rot, t: 0, dur: 1.25, arc: 1.5 };
+        h.path = { from: { x: t.x, y: t.y, z: t.z }, to: hover, rFrom: b.body.rotation(), rTo: h.rot, t: 0, dur: 1.25 + Math.max(0, out - 2.5) * 0.06, arc: 1.5, out };
       }
       return;
     }
@@ -387,9 +416,10 @@ export class Engine {
         const sm = (a: number, b: number) => { const q = Math.max(0, Math.min(1, (k - a) / (b - a))); return q * q * (3 - 2 * q); };
         const e0 = sm(0, 0.22), e1 = sm(0.22, 0.62), e2 = sm(0.62, 1);
         const dir = Math.sign(h.offset) || 1;
-        const ox = p.from.x + h.axis.x * dir * 2.5 * e0, oz = p.from.z + h.axis.z * dir * 2.5 * e0;
+        const o = p.out ?? 2.5;
+        const ox = p.from.x + h.axis.x * dir * o * e0, oz = p.from.z + h.axis.z * dir * o * e0;
         y = p.from.y + (p.to.y - p.from.y) * e1;
-        x = ox + (p.to.x - (p.from.x + h.axis.x * dir * 2.5)) * e2; z = oz + (p.to.z - (p.from.z + h.axis.z * dir * 2.5)) * e2;
+        x = ox + (p.to.x - (p.from.x + h.axis.x * dir * o)) * e2; z = oz + (p.to.z - (p.from.z + h.axis.z * dir * o)) * e2;
       }
       if (h.phase === "drop") {
         // geser mendatar di atas puncak dulu, baru turun tegak lurus ke tempatnya (tidak menyenggol balok tetangga)
@@ -509,9 +539,16 @@ export class Engine {
     const to = { x: slot.pos.x + err * (this.rand() * 2 - 1), y: slot.pos.y, z: slot.pos.z + err * (this.rand() * 2 - 1) };
     const rTo = yawErr ? mulQ(yawQuat(yawErr * (this.rand() * 2 - 1)), slot.rot) : slot.rot;
     h.phase = "drop";
+    this.carry(b, false);
     h.path = { from: { x: t.x, y: t.y, z: t.z }, to, rFrom: b.body.rotation(), rTo, t: 0, dur: 1.0, arc: BH + 0.8 };
     b.layer = slot.layer; b.slot = slot.slot; b.bottom = false;
     return true;
+  }
+  /** balok yang sedang dibawa tangan (naik & melayang) tidak bertabrakan: balok lain tidak bisa
+      terangkat atau tertumpuk di atasnya. Tabrakan aktif lagi saat diturunkan ke tempatnya. */
+  private carry(b: Block, on: boolean) {
+    const c = b.body.collider(0); if (!c) return;
+    c.setCollisionGroups(on ? 0x00010000 : 0xffffffff);
   }
   private release() {
     const h = this.held!; const b = this.blocks[h.id];
@@ -527,11 +564,14 @@ export class Engine {
 
   /** gempa kecil / meja tersenggol */
   shake(power: number) {
-    for (const b of this.blocks) {
-      if (b.state !== "tower") continue;
-      b.body.applyImpulse({ x: (this.rand() - 0.5) * power, y: 0, z: (this.rand() - 0.5) * power }, true);
-    }
+    // meja bergetar ±1,7–2,1 mm sekitar 7 kali/detik selama ± 0,9 detik; menara ikut bergoyang lewat gesekan
+    const ang = this.rand() * Math.PI * 2;
+    this.quake = { t: 0, dur: 0.85 + this.rand() * 0.25, amp: Math.min(0.21, 0.17 + Math.max(0, power - 18) * 0.004), f: 6.5 + this.rand() * 1.5, ax: Math.cos(ang), az: Math.sin(ang), ph: this.rand() * 3 };
+    for (const b of this.blocks) if (b.state === "tower") b.body.wakeUp();
   }
+  get quaking() { return !!this.quake; }
+  /** posisi meja saat ini (untuk tampilan: meja ikut bergetar) */
+  tableOffset() { const t = this.table.translation(); return { x: t.x, z: t.z }; }
 
   /* ---------------- sinkron online ---------------- */
   snapshot(): number[][] {
